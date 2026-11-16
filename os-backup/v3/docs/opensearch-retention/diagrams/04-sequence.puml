@@ -1,0 +1,36 @@
+@startuml
+title Вариант 4: Основной сценарий
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+actor "Запрос без даты" as req
+participant "Каталог / оркестратор" as ctl
+participant "Production" as prod
+participant "СРК" as backup
+participant "NFS staging" as nfs
+participant "Search 2.19 / cache" as search
+database "Результаты" as out
+req -> ctl : Объект поиска, пять лет
+ctl -> prod : Online-поиск с watermark
+prod -> out : Полная выгрузка
+loop Все годы / части / supplemental repositories
+ alt Год отсутствует на NFS
+  ctl -> backup : Запросить финальную точку года
+  backup -> nfs : Полный repository с метаданными
+ end
+ ctl -> search : Readonly registration
+ loop Партии в пределах cache / shard лимитов
+  ctl -> search : Restore: storage_type=remote_snapshot
+  search -> nfs : Прочитать метаданные
+  ctl -> search : Поиск / полная пагинация
+  search -> nfs : Читать блоки при cache miss
+  nfs --> search : Данные
+  search -> out : Результаты / статус shards
+  out --> ctl : Партия принята
+  ctl -> search : Удалить временные searchable индексы
+ end
+ ctl -> search : Снять регистрацию repository
+ ctl -> nfs : Освободить staging при необходимости
+end
+ctl -> out : Полнота всех лет / дедупликация с online
+out --> req : Единый ответ
+@enduml

@@ -1,0 +1,27 @@
+@startuml
+title Вариант 1: Основной сценарий
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+actor "Оператор DR" as op
+participant "Конфигурации / ключи" as cfg
+participant "Production" as prod
+participant "Журнал" as q
+participant "СРК" as backup
+participant "Новый NFS" as nfs
+op -> cfg : Получить проверенный комплект
+cfg -> prod : Минимальный кластер и безопасность
+prod -> prod : Новая write generation
+q -> prod : Возобновить прием
+note over prod : RTO приема достигнут, история еще недоступна
+op -> backup : Запросить согласованную точку
+backup -> nfs : Полный repository в пустой путь
+op -> nfs : Проверить manifest
+nfs -> prod : Readonly registration / restore рабочего набора
+q -> prod : Replay с перекрытием по event_id
+prod -> prod : Сверить и переключить read aliases
+loop Исторические партии по приоритету
+ nfs -> prod : Restore индексов
+ prod -> prod : Проверка shards / покрытия / replicas
+end
+prod --> op : Полное покрытие пяти лет
+@enduml

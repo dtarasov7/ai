@@ -1,0 +1,33 @@
+@startuml
+title Вариант 2: Основной сценарий
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+participant "Оркестратор" as ctl
+participant "Production: все семейства" as prod
+participant "Active repository" as active
+participant "Repository месяца" as archive
+participant "FS snapshot" as fs
+participant "СРК" as backup
+ctl -> prod : Смена суток: переключить write aliases
+prod -> prod : Дождаться старых записей, write block вчера
+prod --> ctl : Manifest завершенного дня
+ctl -> archive : Финальный snapshot вчерашних индексов
+archive --> ctl : SUCCESS + полное покрытие
+ctl -> archive : Запрет изменений, дождаться операций
+archive -> fs : Атомарная стабильная точка
+ctl -> archive : Разрешить операции
+fs -> backup : Backup repository
+backup --> ctl : Независимая копия подтверждена
+ctl -> ctl : Принять день в каталоге
+loop Отдельный оперативный цикл каждые 30 мин
+ ctl -> active : Snapshot текущих / переходных индексов
+ active --> ctl : SUCCESS + покрытие
+ ctl -> active : Запрет изменений, ожидание операций
+ active -> fs : Стабильная точка
+ ctl -> active : Разрешить операции
+ fs -> backup : Backup active repository
+ backup --> ctl : Защищенный watermark
+ ctl -> ctl : Проверить возраст покрытия <= 60 минут
+end
+note over ctl,backup : Превышение бюджета означает нарушение RPO; журнал обеспечивает replay
+@enduml

@@ -1,0 +1,33 @@
+@startuml
+title Вариант 3: Компоненты
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+actor "Источники" as src
+queue "Независимый журнал приема" as journal
+node "Production" as prod
+node "Отдельный NFS-сервер" {
+  folder "Active repository" as active
+  folder "Стабильные FS-точки\nпри запрете изменений repository" as stable
+}
+node "Независимая СРК\nFull / incremental / synthetic full" as backup
+component "Каталог и оркестратор\nНезависимый backup" as ctl
+database "Результат и отчет полноты" as out
+src --> journal
+journal --> prod
+prod --> active : Snapshot каждые 30 мин
+active --> stable
+stable --> backup : Backup файлов repository
+backup ..> active : DR в новый путь
+ctl --> prod : Online-поиск
+ctl --> out : Полнота / дедупликация
+folder "NFS: архивные месяцы" as hist
+node "Отдельный recovery/search" {
+ database "Локально восстановленная партия" as local
+}
+prod --> hist : Финальный snapshot до удаления online
+hist --> stable
+backup ..> hist : Если блок отсутствует на NFS
+hist --> local : Обычный restore, readonly repository
+ctl --> local : Поиск всех архивных партий
+note right of prod : Рабочий горизонт H дней
+@enduml

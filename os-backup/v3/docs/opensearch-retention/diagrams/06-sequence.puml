@@ -1,0 +1,35 @@
+@startuml
+title Вариант 6: Основной сценарий
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+actor "Запрос без даты" as req
+participant "Каталог / оркестратор" as ctl
+participant "Production" as prod
+participant "СРК" as backup
+participant "Архив оригиналов" as raw
+participant "Parser / recovery" as rec
+database "Результаты" as out
+req -> ctl : Объект поиска, пять лет
+ctl -> prod : Online-поиск
+prod -> out : Полная выгрузка
+loop Все архивные партии всех семейств
+ alt Исходные файлы отсутствуют
+  ctl -> backup : Запросить блоки и manifest
+  backup -> raw : Восстановить согласованный набор
+ end
+ ctl -> raw : Проверить checksum / sequence / counts
+ raw -> rec : Исходные события и версия схемы
+ rec -> rec : Parse и bulk index с event_id
+ rec -> rec : Проверить bulk-ответы и счетчики
+ loop До устранения всех ошибок разбора / пропусков
+  rec --> ctl : Карантин / отчет ошибок
+  ctl -> rec : Исправить обработку и повторить проверку
+ end
+ ctl -> rec : Поиск / все страницы / контроль shards
+ rec -> out : Результаты с происхождением
+ out --> ctl : Партия принята
+ ctl -> rec : Освободить временные индексы
+end
+ctl -> out : Сверить все блоки / объединить / дедуплицировать
+out --> req : Ответ и отчет полноты
+@enduml

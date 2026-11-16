@@ -1,0 +1,33 @@
+@startuml
+title Вариант 3: Основной сценарий
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+actor "Запрос без даты" as req
+participant "Каталог / оркестратор" as ctl
+participant "Production" as prod
+participant "СРК" as backup
+participant "NFS" as nfs
+participant "Recovery: local" as rec
+database "Результаты" as out
+req -> ctl : Объект поиска, пять лет
+ctl -> ctl : Зафиксировать семейства, периоды, watermark
+ctl -> prod : Online-поиск / полная выгрузка
+prod -> out : Результаты с происхождением
+loop Все архивные месяцы / поколения
+ ctl -> ctl : Выбрать канонические snapshot
+ alt Repository отсутствует на NFS
+  ctl -> backup : Запросить согласованную точку
+  backup -> nfs : Восстановить repository целиком
+ end
+ ctl -> rec : Зарегистрировать repository readonly
+ loop Партии индексов
+  nfs -> rec : Обычный local restore
+  ctl -> rec : Поиск / все страницы / проверка shards
+  rec -> out : Результаты и покрытие
+  out --> ctl : Приемка партии
+  ctl -> rec : Удалить временную партию
+ end
+end
+ctl -> out : Объединить / дедуплицировать / проверить полноту
+out --> req : Единый ответ
+@enduml

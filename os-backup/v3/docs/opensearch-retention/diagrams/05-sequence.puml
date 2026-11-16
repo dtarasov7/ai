@@ -1,0 +1,29 @@
+@startuml
+title Вариант 5: Основной сценарий
+skinparam shadowing false
+skinparam defaultFontName SansSerif
+participant "Оркестратор / каталог" as ctl
+participant "Production" as prod
+participant "Production repository" as pr
+participant "Archive cluster" as arc
+participant "Archive repository" as ar
+participant "СРК" as backup
+database "Результаты" as out
+ctl -> prod : Выбрать завершенные индексы всех семейств
+prod -> pr : Финальный snapshot
+pr --> ctl : SUCCESS / manifest
+ctl -> arc : Restore выбранных индексов
+pr -> arc : Локальные данные
+arc -> arc : Проверить counts / контрольный поиск
+arc -> ar : Snapshot принятых индексов
+ar -> backup : Согласованный backup repository
+backup --> ctl : Независимая копия подтверждена
+ctl -> ctl : Принять передачу в каталоге
+ctl -> prod : После H разрешить удаление переданного
+... Запрос регулятора без даты ...
+ctl -> prod : Поиск online
+prod -> out : Результаты
+ctl -> arc : Поиск всей истории / всех семейств
+arc -> out : Результаты
+ctl -> out : Проверить полноту / убрать дубли перекрытия
+@enduml
