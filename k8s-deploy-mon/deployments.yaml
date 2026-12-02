@@ -1,0 +1,9 @@
+deployments:
+  - namespace: payments
+    name: api
+    minAvailable: 2
+  - namespace: payments
+    name: worker
+    minAvailable: 0
+  - namespace: monitoring
+    name: grafana
