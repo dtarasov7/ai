@@ -30,7 +30,7 @@ def build_rules(config):
         expressions = {
             "present": f"({desired} >= bool 0) or vector(0)",
             "desired": desired,
-            "available": available,
+            "available": f"{available} or vector(0)",
             "below_desired": f"{available} < bool {desired}",
         }
         if "minAvailable" in entry:
