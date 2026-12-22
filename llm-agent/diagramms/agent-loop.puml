@@ -1,0 +1,43 @@
+@startuml
+title Coding Agent 1.5.0 - Bounded model and tool iteration
+start
+if (Plan paused?) then (yes)
+  :Wait for /execute or /replan;
+  stop
+endif
+while (Response budget remains?) is (yes)
+  :Select phase, available tools and required check;
+  :Build prompt and save the request contract;
+  :Request model response and record usage;
+  if (Incomplete response?) then (yes)
+    :Discard partial calls;
+    if (Bounded retry allowed?) then (no)
+      :Mark LIMIT and persist;
+      stop
+    endif
+  else (no)
+    if (Structured tool calls?) then (yes)
+      :Validate against workflow rules and request contract;
+      :Apply limits and dispatch approved handlers;
+      :Record tool results and inspection counts;
+      if (Pause or stop condition reached?) then (yes)
+        :Persist progress and status;
+        stop
+      endif
+    else (no)
+      :Check plan progress and current validation;
+      if (Sandbox failure?) then (yes)
+        :Mark BLOCKED and persist;
+        stop
+      endif
+      if (Requirements satisfied?) then (yes)
+        :Mark COMPLETED and report results;
+        stop
+      endif
+      :Tell the model which checks or work are pending;
+    endif
+  endif
+endwhile (no)
+:Mark LIMIT and offer /continue;
+stop
+@enduml

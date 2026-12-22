@@ -1,0 +1,309 @@
+{
+  "monitor_log": true,
+  "monitor_detail": "preview",
+  "sandbox": "strict",
+  "tool_mode": "shell",
+  "backends": {
+    "llama": {
+      "type": "llama.cpp",
+      "url": "http://192.168.1.44:12345",
+      "api_key": "",
+      "model": null
+    },
+    "vllm": {
+      "type": "vllm",
+      "url": "http://192.168.1.50:8000",
+      "api_key_env": "VLLM_API_KEY",
+      "model": null
+    },
+    "ollama": {
+      "type": "ollama",
+      "url": "http://127.0.0.1:11434",
+      "api_key": "",
+      "model": null
+    },
+    "strata": {
+      "type": "strata",
+      "phase_reasoning": true,
+      "url": "http://192.168.1.44:8080",
+      "api_key": "",
+      "model": null
+    }
+  },
+  "default_backend": "strata",
+  "reasoning_diagnostics": {
+    "save": false
+  },
+  "llm_profiles": {
+    "ollama": {
+      "fast": {
+        "model": null,
+        "analysis": {
+          "thinking": "on",
+          "reasoning_effort": "low",
+          "max_tokens": 8192,
+          "temperature": 0.6,
+          "top_p": 0.95
+        },
+        "execution": {
+          "thinking": "off",
+          "max_tokens": 8192
+        }
+      },
+      "deep": {
+        "model": null,
+        "analysis": {
+          "thinking": "on",
+          "reasoning_effort": "low",
+          "max_tokens": 8192,
+          "temperature": 0.6,
+          "top_p": 0.95
+        },
+        "execution": {
+          "thinking": "on",
+          "reasoning_effort": "low",
+          "max_tokens": 16384,
+          "temperature": 0.6,
+          "top_p": 0.95
+        }
+      }
+    },
+    "strata": {
+      "fast": {
+        "model": null,
+        "analysis": {
+          "thinking": "on",
+          "reasoning_effort": "medium",
+          "reasoning_budget_tokens": 2048,
+          "max_tokens": 8192,
+          "temperature": 1.0,
+          "top_p": 0.95,
+          "top_k": 20,
+          "min_p": 0.0,
+          "presence_penalty": 0.0,
+          "repetition_penalty": 1.0
+        },
+        "execution": {
+          "thinking": "off",
+          "max_tokens": 8192,
+          "temperature": 0.7,
+          "top_p": 0.8,
+          "top_k": 20,
+          "min_p": 0.0,
+          "presence_penalty": 1.5,
+          "repetition_penalty": 1.0,
+          "reasoning_effort": "none",
+          "reasoning_budget_tokens": 0
+        }
+      },
+      "balanced": {
+        "model": null,
+        "analysis": {
+          "thinking": "on",
+          "reasoning_effort": "high",
+          "reasoning_budget_tokens": 0,
+          "max_tokens": 8192,
+          "temperature": 1.0,
+          "top_p": 0.95,
+          "top_k": 20,
+          "min_p": 0.0,
+          "presence_penalty": 0.0,
+          "repetition_penalty": 1.0
+        },
+        "execution": {
+          "thinking": "off",
+          "max_tokens": 16384,
+          "temperature": 0.7,
+          "top_p": 0.8,
+          "top_k": 20,
+          "min_p": 0.0,
+          "presence_penalty": 1.5,
+          "repetition_penalty": 1.0
+        }
+      },
+      "deep": {
+        "model": null,
+        "analysis": {
+          "thinking": "on",
+          "reasoning_effort": "high",
+          "temperature": 1.0,
+          "top_p": 0.95,
+          "top_k": 20,
+          "min_p": 0.0,
+          "presence_penalty": 0.0,
+          "repetition_penalty": 1.0
+        },
+        "execution": {
+          "thinking": "on",
+          "reasoning_effort": "high",
+          "temperature": 1.0,
+          "top_p": 0.95,
+          "top_k": 20,
+          "min_p": 0.0,
+          "presence_penalty": 0.0,
+          "repetition_penalty": 1.0
+        }
+      },
+      "ornith-fast": {
+        "model": null,
+        "analysis": {
+          "thinking": "on",
+          "reasoning_effort": "medium",
+          "reasoning_budget_tokens": 2048,
+          "max_tokens": 8192,
+          "temperature": 0.6,
+          "top_p": 0.95,
+          "top_k": 20,
+          "min_p": 0.0,
+          "presence_penalty": 0.0,
+          "repetition_penalty": 1.0
+        },
+        "execution": {
+          "thinking": "off",
+          "max_tokens": 8192,
+          "temperature": 0.6,
+          "top_p": 0.95,
+          "top_k": 20,
+          "min_p": 0.0,
+          "presence_penalty": 0.0,
+          "repetition_penalty": 1.0,
+          "reasoning_effort": "none",
+          "reasoning_budget_tokens": 0
+        }
+      },
+      "ornith-analysis": {
+        "model": null,
+        "analysis": {
+          "thinking": "on",
+          "reasoning_effort": "medium",
+          "reasoning_budget_tokens": 2048,
+          "max_tokens": 8192,
+          "temperature": 0.6,
+          "top_p": 0.95,
+          "top_k": 20,
+          "min_p": 0.0,
+          "presence_penalty": 0.0,
+          "repetition_penalty": 1.0
+        },
+        "execution": {
+          "thinking": "on",
+          "reasoning_effort": "medium",
+          "reasoning_budget_tokens": 2048,
+          "max_tokens": 8192,
+          "temperature": 0.6,
+          "top_p": 0.95,
+          "top_k": 20,
+          "min_p": 0.0,
+          "presence_penalty": 0.0,
+          "repetition_penalty": 1.0
+        }
+      }
+    },
+    "llama": {
+      "fast": {
+        "model": "qwen36-fast",
+        "analysis": {
+          "thinking": "on",
+          "max_tokens": 8192
+        },
+        "execution": {
+          "thinking": "off",
+          "max_tokens": 8192
+        }
+      },
+      "deep": {
+        "model": "qwen38-deep",
+        "analysis": {
+          "thinking": "on",
+          "max_tokens": 8192
+        },
+        "execution": {
+          "thinking": "on",
+          "max_tokens": 16384
+        }
+      }
+    },
+    "vllm": {
+      "fast": {
+        "model": null,
+        "analysis": {
+          "thinking": "on",
+          "max_tokens": 8192
+        },
+        "execution": {
+          "thinking": "off",
+          "max_tokens": 8192
+        }
+      },
+      "deep": {
+        "model": null,
+        "analysis": {
+          "thinking": "on",
+          "max_tokens": 8192
+        },
+        "execution": {
+          "thinking": "on",
+          "max_tokens": 16384
+        }
+      }
+    }
+  },
+  "http_timeout": 120,
+  "llm_timeout": 600,
+  "llm_max_tokens": 8192,
+  "context_window": "auto",
+  "compact_threshold_percent": 80,
+  "compact_max_tokens": 8192,
+  "compact_retry_max_tokens": 12288,
+  "compact_max_retries": 2,
+  "check_timeout": 120,
+  "max_agent_steps": 500,
+  "continue_steps": 500,
+  "max_tool_calls": 500,
+  "max_calls_per_response": 200,
+  "repeat_threshold": 5,
+  "regex_timeout": 3,
+  "max_file_bytes": 10485760,
+  "max_read_bytes": 1048576,
+  "max_list_results": 1000,
+  "max_search_results": 200,
+  "max_tool_output_chars": 30000,
+  "max_http_bytes": 16777216,
+  "max_edit_chars": 100000,
+  "history_length": 500,
+  "context_mode": "legacy",
+  "security_guidance": "warn",
+  "security_policy": {},
+  "skills_directory": ".agents/skills",
+  "max_skills": 50,
+  "max_skill_bytes": 65536,
+  "max_skill_chars": 24000,
+  "sandbox_env_allowlist": [],
+  "sandbox_wall_timeout": 120,
+  "sandbox_memory_max_mb": 2048,
+  "sandbox_tasks_max": 64,
+  "sandbox_require_cpu_quota": false,
+  "sandbox_cpu_quota_percent": 200,
+  "sandbox_open_files_max": 256,
+  "sandbox_file_size_max_mb": 256,
+  "sandbox_snapshot_max_mb": 1024,
+  "max_workspace_bytes": 536870912,
+  "max_workspace_entries": 100000,
+  "ignore_patterns": [
+    ".git",
+    "__pycache__",
+    ".venv",
+    "venv",
+    "env",
+    "node_modules",
+    ".idea",
+    ".vscode",
+    "*.pyc",
+    "*.pyo"
+  ],
+  "static_check_timeout": 60,
+  "static_check_output_max_chars": 30000,
+  "python_test_check": {},
+  "llm_parameters": {},
+  "debug": false
+}

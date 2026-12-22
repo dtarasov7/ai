@@ -1,0 +1,807 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VRL Debugger · Разбор логов</title>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; background: #f5f7f6; color: #152f35; font: 16px/1.45 system-ui, sans-serif; }
+header, footer, main { max-width: 1340px; margin: auto; display: flex; justify-content: space-between; gap: 1rem; }
+header { padding: .8rem 2rem; align-items: center; border-bottom: 1px solid #d5dfdc; }
+b { background: #076451; color: white; font: bold 1rem monospace; padding: .3rem; border-radius: .3rem; }
+main { padding: 1.4rem 2rem; align-items: start; gap: 2rem; }
+nav { width: 21%; }
+article { flex: 1; min-width: 0; }
+h1 { font-size: clamp(1.7rem, 3vw, 2.6rem); letter-spacing: -.035em; line-height: 1.15; margin: .4rem 0; }
+h2 { font-size: 1.08rem; margin: .5rem 0; }
+p { margin: .45rem 0 1rem; }
+#count, small { color: #47665f; font-size: .88rem; }
+button { color: inherit; background: white; font: inherit; border: 1px solid #c9d8d3; border-radius: .45rem; padding: .55rem .8rem; cursor: pointer; }
+button:hover { border-color: #00745c; }
+button:disabled { opacity: .4; cursor: default; }
+#tasks button { display: block; width: 100%; background: transparent; text-align: left; border-color: transparent; margin-bottom: .35rem; }
+#tasks [aria-current] { background: #d6ede5; color: #064b40; font-weight: 650; }
+#route { display: flex; flex-wrap: wrap; gap: .35rem; margin-bottom: 1rem; }
+#route button { font-size: .86rem; padding: .4rem .6rem; }
+#forward, #route [aria-current] { background: #006451; color: white; }
+#page { background: white; border: 1px solid #d5dfdc; border-radius: .8rem; padding: 1rem 1.3rem; }
+.pair, .action { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 1rem; }
+.action { grid-template-columns: minmax(0, 3fr) minmax(12rem, 1fr); align-items: start; margin: .65rem 0; }
+.action p { margin: 0; position: sticky; top: 1rem; }
+pre { margin: 0; padding: .75rem 1rem; border-radius: .45rem; background: #11242b; color: #e5f3f6; font: .9rem/1.4 Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.command { color: #86f3bb; font-weight: bold; }
+.number { color: #90b4c0; user-select: none; }
+.json { background: #edf5f2; color: #174e42; }
+.failure { background: #fff0ed; color: #973629; }
+.shell { margin-bottom: 1rem; }
+.action pre, .shell { font-size: .82rem; }
+@media(max-width: 1150px) {
+  .action { grid-template-columns: minmax(0, 1fr); gap: .4rem; }
+  .action p { grid-row: 1; position: static; }
+}
+footer { position: sticky; bottom: 0; background: #f5f7f6; padding: .7rem 0; }
+@media(max-width: 800px) {
+  main { display: block; padding: .8rem; }
+  nav { width: 100%; margin-bottom: 1rem; }
+  #tasks { display: grid; grid-template-columns: 1fr 1fr; font-size: .8rem; }
+  #tasks button { padding: .3rem; }
+  .pair, .action { grid-template-columns: minmax(0,1fr); gap: .35rem; }
+  #page { padding: .7rem; }
+}
+</style>
+</head>
+<body>
+<header><strong><b>&gt;_</b> VRL Debugger</strong><button id="full">Во весь экран</button></header>
+<main>
+  <nav aria-label="Задачи"><h2>Разбор логов</h2><div id="tasks"></div></nav>
+  <article>
+    <div id="count"></div>
+    <h1 id="title"></h1>
+    <p id="problem"></p>
+    <div id="route" aria-label="Порядок действий"></div>
+    <section id="page" aria-live="polite"></section>
+    <footer><button id="back">← Назад</button><button id="forward"></button></footer>
+  </article>
+</main>
+<noscript>Для показа включите JavaScript.</noscript>
+<script>
+// Each action contains a command, a literal excerpt of its output and an explanation.
+const lessons = [
+  ["level", "Почему вместо INFO получилось alice?",
+    "В message лежит JSON-строка. Нужно извлечь уровень и пользователя в разные поля. Программа завершается успешно, но имя пользователя попадает сразу в оба поля.",
+    [
+      ["Найти, где записывается уровень", [
+        ["h", "n/next", "В справке найдите next. Эта команда выполняет одно выражение."],
+        ["src all", "6 |     .level = parsed.user", "В полном листинге .level встречается на строках 2 и 6. Проверим обе."],
+      ]],
+      ["Проверить разбор JSON", [
+        ["n", "Executed lines 1-1", "Выполняем parse_json! и получаем локальную переменную parsed."],
+        ["l", '"level": "INFO"', "В локальных переменных исходный уровень верный. Ошибку нужно искать дальше."],
+        ["n", '+ .level = "INFO"', "Строка 2 добавляет правильный уровень в событие."],
+      ]],
+      ["Поймать подмену внутри if", [
+        ["watch .level", '.level = "INFO"', "Следим за уровнем после каждого действия."],
+        ["i", ">    5 |", "Входим в выбранную ветку. Стрелка указывает на следующую инструкцию."],
+        ["n", '+ .user = "alice"', "Строка 5 записала только имя пользователя."],
+        ["n", '~ .level: "INFO" -> "alice"', "Следующее присваивание изменило уровень."],
+        ["d", '~ .level: "INFO" -> "alice"', "Выводим отдельно разницу между двумя последними состояниями."],
+      ]],
+      ["Проверить виновную строку", [
+        ["p", '.level = "INFO"', "Возвращаемся на один шаг. До выполнения строки 6 уровень был верным."],
+        ["src", ">    6 |     .level = parsed.user", "В текущем фрагменте видно, откуда взялось alice."],
+      ]],
+    ], "Удалите второе присваивание .level на строке 6. Проверим исправленную программу на том же входе."],
+  ["log-index", "Почему лог за 21 декабря попал в индекс за 20-е?",
+    "Имя индекса собирается из окружения, сервиса и даты события. Проверим, в какой момент меняется день.",
+    [
+      ["Сверить составные части", [
+        ["goto 2", 'service = "checkout"', "Переходим к состоянию после второго выражения. Имена уже приведены к нижнему регистру."],
+        ["print environment", 'environment = "prod"', "Проверяем префикс окружения."],
+        ["print .timestamp", "00:15:00+03:00", "На входе местное время со смещением в три часа."],
+      ]],
+      ["Найти границу суток", [
+        ["n", "2026-12-20T21:15:00Z", "После parse_timestamp! видим тот же момент в UTC."],
+        ["diff locals", '+ .event_time =', "Изменение относится к локальной переменной event_time."],
+        ["until 5", 'day = "2026.12.20"', "Останавливаемся перед сборкой имени. Форматирование уже выбрало день по UTC."],
+        ["c", '+ .target_index = "logs-prod-checkout-2026.12.20"', "Выполняем программу до конца и сверяем готовое поле."],
+      ]],
+    ], "Дата соответствует UTC. Если индексы должны следовать местным суткам, проверьте параметр timezone в строке 4. Здесь вычисляется только имя индекса."],
+  ["log-cleanup", "Как убрать заголовок и служебные поля?",
+    "Перед отправкой удалим Authorization, версию агента и имя пода. HTTP-статус, длительность и пространство имён должны сохраниться.",
+    [
+      ["Оставить в выводе только изменения", [
+        ["show event off", "Automatic EVENT display: off", "Скрываем повторный вывод большого события."],
+        ["show locals off", "Automatic LOCALS display: off", "Локальные переменные здесь тоже не нужны."],
+        ["n", "- .http.headers =", "Удалён единственный заголовок. compact убрал опустевший объект headers."],
+        ["n", "- .agent =", "Удаляем весь объект агента."],
+        ["n", "- .kubernetes.pod_name =", "Удаляем одно вложенное поле Kubernetes."],
+      ]],
+      ["Проверить оставшиеся данные", [
+        ["e", '"namespace": "payments"', "Запрашиваем текущее событие вручную. Сверяем namespace и HTTP-поля с выходом."],
+        ["show event on", "Automatic EVENT display: on", "Возвращаем автоматический показ события."],
+        ["show locals on", "Automatic LOCALS display: on", "Возвращаем вывод локальных переменных."],
+      ]],
+    ], "В событии остались status, duration_ms и namespace. del удаляет выбранные поля, а сама запись продолжает обработку."],
+  ["filter", "Как исключить проверки /health из пачки логов?",
+    "В одном событии приходит массив запросов. Соберём в kept все записи, кроме /health. Проверим, что запрос /pay со статусом 503 сохранился.",
+    [
+      ["Найти вторую запись", [
+        ["b 4 if index == 1", "if index == 1", "Индексы начинаются с нуля. Ставим условную точку перед проверкой второго запроса."],
+        ["bl", "line 4", "Сверяем номер строки и условие в списке точек."],
+        ["c", "Iteration 2", "Первая итерация завершилась. Мы остановились на /pay."],
+        ["print .kept", ".kept = []", "После /health массив пуст. Фильтр исключил первую запись."],
+        ["bd 4", "Breakpoint removed", "Удаляем точку, чтобы дальше пройти цикл свободно."],
+      ]],
+      ["Проверить обе оставшиеся записи", [
+        ["fi", "+ .kept[0]", "Завершаем текущую итерацию. Первой сохранённой записью стала /pay."],
+        ["fl", "+ .kept[1]", "Завершаем цикл. Второй сохранилась /cart."],
+        ["c", "- .logs =", "Удаляем входной массив, иначе /health остался бы в исходном поле."],
+      ]],
+    ], "В kept два запроса. Здесь фильтруются элементы массива внутри одного события Vector."],
+  ["log-enrich", "Как определить владельца сервиса?",
+    "По имени сервиса найдём команду в справочнике. Добавим кластер и проверим, что произойдёт при поступлении лога от неизвестного сервиса.",
+    [
+      ["Проверить известный сервис", [
+        ["b 4", "line 4", "Остановимся перед переносом найденного значения в событие."],
+        ["c", 'team = "payments"', "Поиск по ключу checkout вернул payments."],
+        ["bd 4", "Breakpoint removed", "Снимаем точку для повторного прогона."],
+        ["c", '+ .cluster = "msk-01"', "В конце программа добавляет кластер."],
+      ]],
+      ["Подставить другой сервис", [
+        ["r", "Step 0/", "Возвращаемся к исходному событию."],
+        ["watch .service", '.service = "CHECKOUT"', "Следим за полем, которое будем менять."],
+        ["set .service = \"WORKER\"", '-> "WORKER"', "Подставляем имя, которого нет в справочнике."],
+        ["watch", '.service = "WORKER"', "Проверяем актуальное значение в списке наблюдений."],
+        ["edits", '1: .service = "WORKER"', "Смотрим, какая правка будет применена при повторном выполнении."],
+        ["c", '"team": "unassigned"', "Для неизвестного сервиса сработало значение по умолчанию."],
+      ]],
+      ["Вернуть исходные данные", [
+        ["edits clear", "Replay edits cleared", "Удаляем все подстановки и повторяем вычисление до текущей позиции."],
+        ["print .team", '.team = "payments"', "Снова получаем владельца CHECKOUT."],
+        ["unwatch .service", "WATCH · none", "Убираем наблюдение за сервисом."],
+      ]],
+    ], "Для CHECKOUT найден владелец payments. Для WORKER программа сохраняет запись с пометкой unassigned."],
+  ["status", "Как обработать неизвестный HTTP-статус?",
+    "В файле JSONL первая запись содержит 201, вторая — unknown. Выбираем вторую через --event-index 2. Требуется сохранить лог и записать 0 при ошибке преобразования.",
+    [
+      ["Воспроизвести ошибку", [
+        ["n", 'Invalid integer "unknown"', "to_int! прерывает обработку, поскольку unknown нельзя преобразовать в число."],
+        ["print .status", '.status = "unknown"', "Проверяем исходное значение в последнем успешном состоянии."],
+        ["p", "Previous snapshot", "Возвращаемся к позиции перед ошибкой, чтобы изменить вход."],
+      ]],
+      ["Проверить гипотезу", [
+        ['set .status = "200"', '-> "200"', "Временно подставляем числовую строку."],
+        ["undo", "Last edit undone", "Отменяем последнюю правку и проверяем возврат к исходному событию."],
+        ['set .status = "200"', '-> "200"', "Снова подставляем контрольное значение для прогона."],
+        ["c", '"status_code": 200', "С числовой строкой обе инструкции выполняются успешно."],
+        ["q", "", "Завершаем сеанс и проверяем исправленный файл на исходной записи."],
+      ]],
+    ], "Вместо прерывания через to_int! обработаем ошибку оператором ?? и подставим 0. Это выбранное для примера значение."],
+  ["example", "Прогулка по example.vrl", "",
+    [
+      ["Разобрать сообщение", [
+        ["n", "Executed lines 1-1", "В начале SOURCE стрелка стоит на parse_json!. Выполняем строку 1 и сравниваем EVENT с LOCALS."],
+        ["print parsed", '"group": "xxx"', "Разобранный объект содержит level, user и group. По наличию user можно предсказать выбор ветки."],
+        ["n", '+ .level = "INFO"', "Строка 2 переносит уровень в событие. В DIFF появляется первое новое поле."],
+      ]],
+      ["Войти в if", [
+        ["i", ">    5 |", "Входим в условие на строке 4. Следующей будет строка 5, ветка else с присваиванием .group пропускается."],
+        ["n", '+ .user = "alice"', "Выполняем первое присваивание. Сравните поле .user и локальное значение parsed.user."],
+        ["n", '~ .level: "INFO" -> "alice"', "Вторая инструкция записала имя и в .level. После выхода из ветки стрелка перешла к del(.message)."],
+      ]],
+      ["Остановиться на груше", [
+        ["show event off", "Automatic EVENT display: off", "Дальше событие вырастет за счёт массива товаров. Отключаем его автоматическую печать. Команда e по-прежнему покажет событие целиком."],
+        ["b 31 if index == 1", "if index == 1", "Строка 31 увеличивает сумму. Выбираем вторую итерацию, чтобы увидеть уже накопленный результат."],
+        ["c", "before lines 31-31", "В FOR_EACH находим текущий товар pear. В LOCALS видны имя PEAR и результат умножения 1 × 7."],
+      ]],
+      ["Проследить сумму", [
+        ["watch .total", ".total = 20", "До сложения в сумме учтены только яблоки."],
+        ["n", ".total = 27", "Выполняем строку 31. Сравниваем изменение в DIFF с текущей суммой в WATCH."],
+        ["fi", "Finished for_each iteration 2", "Завершаем итерацию. В DIFF проверяем запись имени и стоимости груши."],
+        ["fl", ".total = 42", "Завершаем оставшуюся итерацию. Бананы добавили 15, выполнение остановилось перед строкой 40."],
+      ]],
+      ["Пройти по ключам", [
+        ["bd 31", "Breakpoint removed", "Снимаем использованную точку останова."],
+        ["until 43", "Until line 43", "Переходим к телу цикла по объекту labels. В FOR_EACH вместо числового индекса теперь строковый ключ."],
+        ["print key", 'key = "env"', "Первый ключ — env. В LOCALS ему соответствует значение dev."],
+        ["n", 'normalized = "DEV"', "Выполняем upcase и проверяем локальный результат до записи в объект."],
+        ["fl", "Finished current for_each loop", "Завершаем обход объекта."],
+        ["print .normalized_labels", '"team": "OPS"', "Оба ключа сохранились, значения стали DEV и OPS."],
+      ]],
+      ["Сравнить вложенные циклы", [
+        ["until 49", "Until line 49", "Массив pairs инициализирован. Перед нами внешний цикл по буквам."],
+        ["i", "Step into at lines 49-54", "Входим во внешний цикл. Для каждой буквы внутренний цикл перебирает числа 1 и 2."],
+        ["fi", "Finished for_each iteration 1", "За одну внешнюю итерацию появляются сразу две пары с буквой A."],
+        ["fl", "Finished current for_each loop", "Завершаем проход по букве B."],
+        ["print .pairs", '"B-2"', "Проверяем все четыре пары и порядок их добавления."],
+      ]],
+      ["Проверить пустой массив", [
+        ["until 58", "Until line 58", "На строке 58 цикл получает пустой массив."],
+        ["i", ">   63 |", "Стрелка сразу переходит на строку 63. Тело цикла пропущено, поле .unexpected не создаётся."],
+        ["until 71", "Until line 71", "За один переход выполняем обработку имён, вычисление среднего и удаление временного поля scratch."],
+        ["print .average", ".average = 14.0", "Сверяем среднее с суммой в WATCH. Для трёх товаров 42 / 3 даёт 14."],
+      ]],
+      ["Войти в цикл внутри if", [
+        ["i", ">   72 |", "Сумма 42 удовлетворяет условию на строке 71. Входим в ветку для крупных заказов."],
+        ["n", '+ .category = "large"', "Записываем категорию."],
+        ["n", "+ .discounts = []", "Создаём пустой массив скидок."],
+        ["i", "Step into at lines 74-76", "Ещё раз используем into, теперь для цикла внутри выбранной ветки."],
+        ["fl", "Finished current for_each loop", "Выходим из цикла и из ветки. Стрелка указывает на строку 82."],
+        ["print .discounts", "10", "Проверяем, что в массив записались обе скидки, 5 и 10."],
+      ]],
+      ["Проследить обработку ошибки", [
+        ["n", "Executed lines 82-82", "Строка 82 передаёт в parse_json строку «not json». Функция возвращает описание ошибки в локальную переменную."],
+        ["print parse_error", "unable to parse json", "Читаем сообщение парсера. Выполнение продолжается, поскольку программа сохранила ошибку."],
+        ["i", ">   84 |", "Проверяем, какую ветку выбрал Vector при непустом parse_error."],
+        ["n", '+ .parse_status = "handled error"', "В событии появляется отметка об обработанной ошибке."],
+        ["c", "Step 27/27", "В event.json отсутствует debug_fail, поэтому последняя ветка пропускается."],
+        ["e", '"parse_status": "handled error"', "Выводим всё событие вручную. Сверяем итоговые поля с тем, что видели при обходе программы."],
+      ]],
+    ], "От разбора message мы дошли до конца всех 27 выражений верхнего уровня. В итоговом событии можно сопоставить сумму 42, категорию large, скидки и отметку об обработке ошибки с участками кода, где они появились."],
+];
+const recordings = {
+  "level": {
+    "program": "presentation/examples/level.vrl",
+    "source": "parsed = parse_json!(.message)\n.level = parsed.level\n\nif exists(parsed.user) {\n    .user = parsed.user\n    .level = parsed.user\n}\n\ndel(.message)\n.processed = true",
+    "event": "event-simple.json",
+    "incoming": {
+      "message": "{\"level\":\"INFO\",\"user\":\"alice\"}",
+      "host": "srv01"
+    },
+    "outgoing": {
+      "host": "srv01",
+      "level": "alice",
+      "processed": true,
+      "user": "alice"
+    },
+    "startup": "vector 0.57.0-custom- (x86_64-unknown-linux-gnu debug=full)\nVRL Debugger 1.2.0\nn/next                 Execute next expression in the current scope\ni/into/step into        Enter if/else, for_each, or an iteration body\np/prev/previous        Previous expression\nc/continue             Run until breakpoint (before expression), error or end\nfi/finish iteration    Finish this iteration; stop before the next one\nfl/finish loop         Finish this loop; stop before the following expression\ng/goto N               Go to expression N (0 = original input)\nb/break LINE [if EXPR] Set breakpoint before a statement, optionally conditional\nuntil LINE             Run to a source statement without adding a breakpoint\nbl/breakpoints         List breakpoints\nbd/delete-breakpoint LINE  Remove breakpoint\nprint PATH             Show an event field or local (e.g. .items[0], normalized)\nwatch [PATH]           Add a watch, or list watched values\nunwatch PATH           Remove a watch\nset PATH = JSON        Change a value at this execution position\nedits [clear]          List replay edits, or remove all of them\nundo                   Remove the most recent edit and replay\ne/event                Show event\nl/locals               Show known locals\nshow event on|off      Enable/disable automatic EVENT display\nshow locals on|off     Enable/disable automatic LOCALS display\nd/diff [locals]        Show event changes, or local-variable changes\nsrc/source             Show source around current expression\nsrc all/source all     Show the entire program\nr/restart              Return to step 0 (cache retained)\nh/help                 Show commands\nq/quit                 Exit\n\n━━ Step 0/5 · Initial state ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 1 (lines 1-1)\n>    1 | parsed = parse_json!(.message)\n     2 | .level = parsed.level\n     3 | \n\nEVENT\n  {\n    \"message\": \"{\\\"level\\\":\\\"INFO\\\",\\\"user\\\":\\\"alice\\\"}\",\n    \"host\": \"srv01\"\n  }\n\nLOCALS · none captured\n\nDIFF · no changes\n\nLOCALS DIFF · no changes\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+    "outputs": [
+      "n/next                 Execute next expression in the current scope\ni/into/step into        Enter if/else, for_each, or an iteration body\np/prev/previous        Previous expression\nc/continue             Run until breakpoint (before expression), error or end\nfi/finish iteration    Finish this iteration; stop before the next one\nfl/finish loop         Finish this loop; stop before the following expression\ng/goto N               Go to expression N (0 = original input)\nb/break LINE [if EXPR] Set breakpoint before a statement, optionally conditional\nuntil LINE             Run to a source statement without adding a breakpoint\nbl/breakpoints         List breakpoints\nbd/delete-breakpoint LINE  Remove breakpoint\nprint PATH             Show an event field or local (e.g. .items[0], normalized)\nwatch [PATH]           Add a watch, or list watched values\nunwatch PATH           Remove a watch\nset PATH = JSON        Change a value at this execution position\nedits [clear]          List replay edits, or remove all of them\nundo                   Remove the most recent edit and replay\ne/event                Show event\nl/locals               Show known locals\nshow event on|off      Enable/disable automatic EVENT display\nshow locals on|off     Enable/disable automatic LOCALS display\nd/diff [locals]        Show event changes, or local-variable changes\nsrc/source             Show source around current expression\nsrc all/source all     Show the entire program\nr/restart              Return to step 0 (cache retained)\nh/help                 Show commands\nq/quit                 Exit\n",
+      "SOURCE · full program\nNext expression (>): 1 (lines 1-1)\n>    1 | parsed = parse_json!(.message)\n     2 | .level = parsed.level\n     3 | \n     4 | if exists(parsed.user) {\n     5 |     .user = parsed.user\n     6 |     .level = parsed.user\n     7 | }\n     8 | \n     9 | del(.message)\n    10 | .processed = true\n",
+      "\n━━ Step 1/5 · Executed lines 1-1 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 2 (lines 2-2)\n     1 | parsed = parse_json!(.message)\n>    2 | .level = parsed.level\n     3 | \n     4 | if exists(parsed.user) {\n\nEVENT\n  {\n    \"host\": \"srv01\",\n    \"message\": \"{\\\"level\\\":\\\"INFO\\\",\\\"user\\\":\\\"alice\\\"}\"\n  }\n\nLOCALS\n  parsed = {\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\n\nDIFF · no changes\n\nLOCALS DIFF\n  + .parsed = {\"level\": \"INFO\", \"user\": \"alice\"}\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "LOCALS\n  parsed = {\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\n",
+      "\n━━ Step 2/5 · Executed lines 2-2 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 3 (lines 4-7)\n     2 | .level = parsed.level\n     3 | \n>    4 | if exists(parsed.user) {\n>    5 |     .user = parsed.user\n>    6 |     .level = parsed.user\n>    7 | }\n     8 | \n     9 | del(.message)\n\nEVENT\n  {\n    \"host\": \"srv01\",\n    \"level\": \"INFO\",\n    \"message\": \"{\\\"level\\\":\\\"INFO\\\",\\\"user\\\":\\\"alice\\\"}\"\n  }\n\nLOCALS\n  parsed = {\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\n\nDIFF\n  + .level = \"INFO\"\n\nLOCALS DIFF · no changes\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "WATCH\n  .level = \"INFO\"\n",
+      "\n━━ Step 2/5 · Step into at lines 4-7 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nTop-level expression 3 in progress (lines 4-7); 2 completed\nInside if/else (next executes the highlighted expression)\nSOURCE\nNext expression (>): 1 (lines 5-5)\n     3 | \n     4 | if exists(parsed.user) {\n>    5 |     .user = parsed.user\n     6 |     .level = parsed.user\n     7 | }\n\nEVENT\n  {\n    \"host\": \"srv01\",\n    \"level\": \"INFO\",\n    \"message\": \"{\\\"level\\\":\\\"INFO\\\",\\\"user\\\":\\\"alice\\\"}\"\n  }\n\nLOCALS\n  parsed = {\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\n\nDIFF · no changes\n\nLOCALS DIFF · no changes\n\nWATCH\n  .level = \"INFO\"\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "\n━━ Step 2/5 · Executed lines 5-5 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nTop-level expression 3 in progress (lines 4-7); 2 completed\nInside if/else (next executes the highlighted expression)\nSOURCE\nNext expression (>): 2 (lines 6-6)\n     4 | if exists(parsed.user) {\n     5 |     .user = parsed.user\n>    6 |     .level = parsed.user\n     7 | }\n     8 | \n\nEVENT\n  {\n    \"host\": \"srv01\",\n    \"level\": \"INFO\",\n    \"message\": \"{\\\"level\\\":\\\"INFO\\\",\\\"user\\\":\\\"alice\\\"}\",\n    \"user\": \"alice\"\n  }\n\nLOCALS\n  parsed = {\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\n\nDIFF\n  + .user = \"alice\"\n\nLOCALS DIFF · no changes\n\nWATCH\n  .level = \"INFO\"\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "\n━━ Step 3/5 · Executed lines 6-6 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 4 (lines 9-9)\n     7 | }\n     8 | \n>    9 | del(.message)\n    10 | .processed = true\n\nEVENT\n  {\n    \"host\": \"srv01\",\n    \"level\": \"alice\",\n    \"message\": \"{\\\"level\\\":\\\"INFO\\\",\\\"user\\\":\\\"alice\\\"}\",\n    \"user\": \"alice\"\n  }\n\nLOCALS\n  parsed = {\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\n\nDIFF\n  ~ .level: \"INFO\" -> \"alice\"\n\nLOCALS DIFF · no changes\n\nWATCH\n  .level = \"alice\"\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "DIFF\n  ~ .level: \"INFO\" -> \"alice\"\n",
+      "\n━━ Step 2/5 · Previous snapshot ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nTop-level expression 3 in progress (lines 4-7); 2 completed\nInside if/else (next executes the highlighted expression)\nSOURCE\nNext expression (>): 2 (lines 6-6)\n     4 | if exists(parsed.user) {\n     5 |     .user = parsed.user\n>    6 |     .level = parsed.user\n     7 | }\n     8 | \n\nEVENT\n  {\n    \"host\": \"srv01\",\n    \"level\": \"INFO\",\n    \"message\": \"{\\\"level\\\":\\\"INFO\\\",\\\"user\\\":\\\"alice\\\"}\",\n    \"user\": \"alice\"\n  }\n\nLOCALS\n  parsed = {\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\n\nDIFF\n  + .user = \"alice\"\n\nLOCALS DIFF · no changes\n\nWATCH\n  .level = \"INFO\"\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "SOURCE\nNext expression (>): 2 (lines 6-6)\n     4 | if exists(parsed.user) {\n     5 |     .user = parsed.user\n>    6 |     .level = parsed.user\n     7 | }\n     8 | \n"
+    ],
+    "fixed": {
+      "program": "example-simple.vrl",
+      "source": "parsed = parse_json!(.message)\n.level = parsed.level\n\nif exists(parsed.user) {\n    .user = parsed.user\n}\n\ndel(.message)\n.processed = true",
+      "event": "event-simple.json",
+      "incoming": {
+        "message": "{\"level\":\"INFO\",\"user\":\"alice\"}",
+        "host": "srv01"
+      },
+      "outgoing": {
+        "host": "srv01",
+        "level": "INFO",
+        "processed": true,
+        "user": "alice"
+      },
+      "startup": "vector 0.57.0-custom- (x86_64-unknown-linux-gnu debug=full)\nVRL Debugger 1.2.0\nn/next                 Execute next expression in the current scope\ni/into/step into        Enter if/else, for_each, or an iteration body\np/prev/previous        Previous expression\nc/continue             Run until breakpoint (before expression), error or end\nfi/finish iteration    Finish this iteration; stop before the next one\nfl/finish loop         Finish this loop; stop before the following expression\ng/goto N               Go to expression N (0 = original input)\nb/break LINE [if EXPR] Set breakpoint before a statement, optionally conditional\nuntil LINE             Run to a source statement without adding a breakpoint\nbl/breakpoints         List breakpoints\nbd/delete-breakpoint LINE  Remove breakpoint\nprint PATH             Show an event field or local (e.g. .items[0], normalized)\nwatch [PATH]           Add a watch, or list watched values\nunwatch PATH           Remove a watch\nset PATH = JSON        Change a value at this execution position\nedits [clear]          List replay edits, or remove all of them\nundo                   Remove the most recent edit and replay\ne/event                Show event\nl/locals               Show known locals\nshow event on|off      Enable/disable automatic EVENT display\nshow locals on|off     Enable/disable automatic LOCALS display\nd/diff [locals]        Show event changes, or local-variable changes\nsrc/source             Show source around current expression\nsrc all/source all     Show the entire program\nr/restart              Return to step 0 (cache retained)\nh/help                 Show commands\nq/quit                 Exit\n\n━━ Step 0/5 · Initial state ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 1 (lines 1-1)\n>    1 | parsed = parse_json!(.message)\n     2 | .level = parsed.level\n     3 | \n\nEVENT\n  {\n    \"message\": \"{\\\"level\\\":\\\"INFO\\\",\\\"user\\\":\\\"alice\\\"}\",\n    \"host\": \"srv01\"\n  }\n\nLOCALS · none captured\n\nDIFF · no changes\n\nLOCALS DIFF · no changes\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "outputs": [
+        "\n━━ Step 5/5 · Continue · stopped at current snapshot ━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\n(end of program)\n     7 | \n     8 | del(.message)\n     9 | .processed = true\n\nEVENT\n  {\n    \"host\": \"srv01\",\n    \"level\": \"INFO\",\n    \"processed\": true,\n    \"user\": \"alice\"\n  }\n\nLOCALS\n  parsed = {\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\n\nDIFF\n  + .processed = true\n\nLOCALS DIFF · no changes\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n"
+      ]
+    }
+  },
+  "log-index": {
+    "program": "presentation/examples/log-index.vrl",
+    "source": "environment = downcase(string!(.environment))\nservice = downcase(string!(.service))\nevent_time = parse_timestamp!(.timestamp, format: \"%+\")\nday = format_timestamp!(event_time, format: \"%Y.%m.%d\", timezone: \"UTC\")\n.target_index = \"logs-\" + environment + \"-\" + service + \"-\" + day",
+    "event": "presentation/examples/log.json",
+    "incoming": {
+      "timestamp": "2026-12-21T00:15:00+03:00",
+      "message": "request completed",
+      "service": "CHECKOUT",
+      "environment": "Prod",
+      "http": {
+        "status": 200,
+        "duration_ms": 42,
+        "headers": {
+          "authorization": "Bearer example-only"
+        }
+      },
+      "kubernetes": {
+        "namespace": "payments",
+        "pod_name": "checkout-7f9c"
+      },
+      "agent": {
+        "version": "0.57.0"
+      }
+    },
+    "outgoing": {
+      "agent": {
+        "version": "0.57.0"
+      },
+      "environment": "Prod",
+      "http": {
+        "duration_ms": 42,
+        "headers": {
+          "authorization": "Bearer example-only"
+        },
+        "status": 200
+      },
+      "kubernetes": {
+        "namespace": "payments",
+        "pod_name": "checkout-7f9c"
+      },
+      "message": "request completed",
+      "service": "CHECKOUT",
+      "target_index": "logs-prod-checkout-2026.12.20",
+      "timestamp": "2026-12-21T00:15:00+03:00"
+    },
+    "startup": "vector 0.57.0-custom- (x86_64-unknown-linux-gnu debug=full)\nVRL Debugger 1.2.0\nn/next                 Execute next expression in the current scope\ni/into/step into        Enter if/else, for_each, or an iteration body\np/prev/previous        Previous expression\nc/continue             Run until breakpoint (before expression), error or end\nfi/finish iteration    Finish this iteration; stop before the next one\nfl/finish loop         Finish this loop; stop before the following expression\ng/goto N               Go to expression N (0 = original input)\nb/break LINE [if EXPR] Set breakpoint before a statement, optionally conditional\nuntil LINE             Run to a source statement without adding a breakpoint\nbl/breakpoints         List breakpoints\nbd/delete-breakpoint LINE  Remove breakpoint\nprint PATH             Show an event field or local (e.g. .items[0], normalized)\nwatch [PATH]           Add a watch, or list watched values\nunwatch PATH           Remove a watch\nset PATH = JSON        Change a value at this execution position\nedits [clear]          List replay edits, or remove all of them\nundo                   Remove the most recent edit and replay\ne/event                Show event\nl/locals               Show known locals\nshow event on|off      Enable/disable automatic EVENT display\nshow locals on|off     Enable/disable automatic LOCALS display\nd/diff [locals]        Show event changes, or local-variable changes\nsrc/source             Show source around current expression\nsrc all/source all     Show the entire program\nr/restart              Return to step 0 (cache retained)\nh/help                 Show commands\nq/quit                 Exit\n\n━━ Step 0/5 · Initial state ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 1 (lines 1-1)\n>    1 | environment = downcase(string!(.environment))\n     2 | service = downcase(string!(.service))\n     3 | event_time = parse_timestamp!(.timestamp, format: \"%+\")\n\nEVENT\n  {\n    \"timestamp\": \"2026-12-21T00:15:00+03:00\",\n    \"message\": \"request completed\",\n    \"service\": \"CHECKOUT\",\n    \"environment\": \"Prod\",\n    \"http\": {\n      \"status\": 200,\n      \"duration_ms\": 42,\n      \"headers\": {\n        \"authorization\": \"Bearer example-only\"\n      }\n    },\n    \"kubernetes\": {\n      \"namespace\": \"payments\",\n      \"pod_name\": \"checkout-7f9c\"\n    },\n    \"agent\": {\n      \"version\": \"0.57.0\"\n    }\n  }\n\nLOCALS · none captured\n\nDIFF · no changes\n\nLOCALS DIFF · no changes\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+    "outputs": [
+      "\n━━ Step 2/5 · Goto 2 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 3 (lines 3-3)\n     1 | environment = downcase(string!(.environment))\n     2 | service = downcase(string!(.service))\n>    3 | event_time = parse_timestamp!(.timestamp, format: \"%+\")\n     4 | day = format_timestamp!(event_time, format: \"%Y.%m.%d\", timezone: \"UTC\")\n     5 | .target_index = \"logs-\" + environment + \"-\" + service + \"-\" + day\n\nEVENT\n  {\n    \"agent\": {\n      \"version\": \"0.57.0\"\n    },\n    \"environment\": \"Prod\",\n    \"http\": {\n      \"duration_ms\": 42,\n      \"headers\": {\n        \"authorization\": \"Bearer example-only\"\n      },\n      \"status\": 200\n    },\n    \"kubernetes\": {\n      \"namespace\": \"payments\",\n      \"pod_name\": \"checkout-7f9c\"\n    },\n    \"message\": \"request completed\",\n    \"service\": \"CHECKOUT\",\n    \"timestamp\": \"2026-12-21T00:15:00+03:00\"\n  }\n\nLOCALS\n  environment = \"prod\"\n  service = \"checkout\"\n\nDIFF · no changes\n\nLOCALS DIFF\n  + .environment = \"prod\"\n  + .service = \"checkout\"\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "environment = \"prod\"\n",
+      ".timestamp = \"2026-12-21T00:15:00+03:00\"\n",
+      "\n━━ Step 3/5 · Executed lines 3-3 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 4 (lines 4-4)\n     2 | service = downcase(string!(.service))\n     3 | event_time = parse_timestamp!(.timestamp, format: \"%+\")\n>    4 | day = format_timestamp!(event_time, format: \"%Y.%m.%d\", timezone: \"UTC\")\n     5 | .target_index = \"logs-\" + environment + \"-\" + service + \"-\" + day\n\nEVENT\n  {\n    \"agent\": {\n      \"version\": \"0.57.0\"\n    },\n    \"environment\": \"Prod\",\n    \"http\": {\n      \"duration_ms\": 42,\n      \"headers\": {\n        \"authorization\": \"Bearer example-only\"\n      },\n      \"status\": 200\n    },\n    \"kubernetes\": {\n      \"namespace\": \"payments\",\n      \"pod_name\": \"checkout-7f9c\"\n    },\n    \"message\": \"request completed\",\n    \"service\": \"CHECKOUT\",\n    \"timestamp\": \"2026-12-21T00:15:00+03:00\"\n  }\n\nLOCALS\n  environment = \"prod\"\n  event_time = \"2026-12-20T21:15:00Z\"\n  service = \"checkout\"\n\nDIFF · no changes\n\nLOCALS DIFF\n  + .event_time = \"2026-12-20T21:15:00Z\"\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "LOCALS DIFF\n  + .event_time = \"2026-12-20T21:15:00Z\"\n",
+      "\n━━ Step 4/5 · Until line 5 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 5 (lines 5-5)\n     3 | event_time = parse_timestamp!(.timestamp, format: \"%+\")\n     4 | day = format_timestamp!(event_time, format: \"%Y.%m.%d\", timezone: \"UTC\")\n>    5 | .target_index = \"logs-\" + environment + \"-\" + service + \"-\" + day\n\nEVENT\n  {\n    \"agent\": {\n      \"version\": \"0.57.0\"\n    },\n    \"environment\": \"Prod\",\n    \"http\": {\n      \"duration_ms\": 42,\n      \"headers\": {\n        \"authorization\": \"Bearer example-only\"\n      },\n      \"status\": 200\n    },\n    \"kubernetes\": {\n      \"namespace\": \"payments\",\n      \"pod_name\": \"checkout-7f9c\"\n    },\n    \"message\": \"request completed\",\n    \"service\": \"CHECKOUT\",\n    \"timestamp\": \"2026-12-21T00:15:00+03:00\"\n  }\n\nLOCALS\n  day = \"2026.12.20\"\n  environment = \"prod\"\n  event_time = \"2026-12-20T21:15:00Z\"\n  service = \"checkout\"\n\nDIFF · no changes\n\nLOCALS DIFF\n  + .day = \"2026.12.20\"\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "\n━━ Step 5/5 · Continue · stopped at current snapshot ━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\n(end of program)\n     3 | event_time = parse_timestamp!(.timestamp, format: \"%+\")\n     4 | day = format_timestamp!(event_time, format: \"%Y.%m.%d\", timezone: \"UTC\")\n     5 | .target_index = \"logs-\" + environment + \"-\" + service + \"-\" + day\n\nEVENT\n  {\n    \"agent\": {\n      \"version\": \"0.57.0\"\n    },\n    \"environment\": \"Prod\",\n    \"http\": {\n      \"duration_ms\": 42,\n      \"headers\": {\n        \"authorization\": \"Bearer example-only\"\n      },\n      \"status\": 200\n    },\n    \"kubernetes\": {\n      \"namespace\": \"payments\",\n      \"pod_name\": \"checkout-7f9c\"\n    },\n    \"message\": \"request completed\",\n    \"service\": \"CHECKOUT\",\n    \"target_index\": \"logs-prod-checkout-2026.12.20\",\n    \"timestamp\": \"2026-12-21T00:15:00+03:00\"\n  }\n\nLOCALS\n  day = \"2026.12.20\"\n  environment = \"prod\"\n  event_time = \"2026-12-20T21:15:00Z\"\n  service = \"checkout\"\n\nDIFF\n  + .target_index = \"logs-prod-checkout-2026.12.20\"\n\nLOCALS DIFF · no changes\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n"
+    ]
+  },
+  "log-cleanup": {
+    "program": "presentation/examples/log-cleanup.vrl",
+    "source": "del(.http.headers.authorization, compact: true)\ndel(.agent)\ndel(.kubernetes.pod_name)",
+    "event": "presentation/examples/log.json",
+    "incoming": {
+      "timestamp": "2026-12-21T00:15:00+03:00",
+      "message": "request completed",
+      "service": "CHECKOUT",
+      "environment": "Prod",
+      "http": {
+        "status": 200,
+        "duration_ms": 42,
+        "headers": {
+          "authorization": "Bearer example-only"
+        }
+      },
+      "kubernetes": {
+        "namespace": "payments",
+        "pod_name": "checkout-7f9c"
+      },
+      "agent": {
+        "version": "0.57.0"
+      }
+    },
+    "outgoing": {
+      "environment": "Prod",
+      "http": {
+        "duration_ms": 42,
+        "status": 200
+      },
+      "kubernetes": {
+        "namespace": "payments"
+      },
+      "message": "request completed",
+      "service": "CHECKOUT",
+      "timestamp": "2026-12-21T00:15:00+03:00"
+    },
+    "startup": "vector 0.57.0-custom- (x86_64-unknown-linux-gnu debug=full)\nVRL Debugger 1.2.0\nn/next                 Execute next expression in the current scope\ni/into/step into        Enter if/else, for_each, or an iteration body\np/prev/previous        Previous expression\nc/continue             Run until breakpoint (before expression), error or end\nfi/finish iteration    Finish this iteration; stop before the next one\nfl/finish loop         Finish this loop; stop before the following expression\ng/goto N               Go to expression N (0 = original input)\nb/break LINE [if EXPR] Set breakpoint before a statement, optionally conditional\nuntil LINE             Run to a source statement without adding a breakpoint\nbl/breakpoints         List breakpoints\nbd/delete-breakpoint LINE  Remove breakpoint\nprint PATH             Show an event field or local (e.g. .items[0], normalized)\nwatch [PATH]           Add a watch, or list watched values\nunwatch PATH           Remove a watch\nset PATH = JSON        Change a value at this execution position\nedits [clear]          List replay edits, or remove all of them\nundo                   Remove the most recent edit and replay\ne/event                Show event\nl/locals               Show known locals\nshow event on|off      Enable/disable automatic EVENT display\nshow locals on|off     Enable/disable automatic LOCALS display\nd/diff [locals]        Show event changes, or local-variable changes\nsrc/source             Show source around current expression\nsrc all/source all     Show the entire program\nr/restart              Return to step 0 (cache retained)\nh/help                 Show commands\nq/quit                 Exit\n\n━━ Step 0/3 · Initial state ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 1 (lines 1-1)\n>    1 | del(.http.headers.authorization, compact: true)\n     2 | del(.agent)\n     3 | del(.kubernetes.pod_name)\n\nEVENT\n  {\n    \"timestamp\": \"2026-12-21T00:15:00+03:00\",\n    \"message\": \"request completed\",\n    \"service\": \"CHECKOUT\",\n    \"environment\": \"Prod\",\n    \"http\": {\n      \"status\": 200,\n      \"duration_ms\": 42,\n      \"headers\": {\n        \"authorization\": \"Bearer example-only\"\n      }\n    },\n    \"kubernetes\": {\n      \"namespace\": \"payments\",\n      \"pod_name\": \"checkout-7f9c\"\n    },\n    \"agent\": {\n      \"version\": \"0.57.0\"\n    }\n  }\n\nLOCALS · none captured\n\nDIFF · no changes\n\nLOCALS DIFF · no changes\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+    "outputs": [
+      "Automatic EVENT display: off\n",
+      "Automatic LOCALS display: off\n",
+      "\n━━ Step 1/3 · Executed lines 1-1 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 2 (lines 2-2)\n     1 | del(.http.headers.authorization, compact: true)\n>    2 | del(.agent)\n     3 | del(.kubernetes.pod_name)\n\nDIFF\n  - .http.headers = {\"authorization\": \"Bearer example-only\"}\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "\n━━ Step 2/3 · Executed lines 2-2 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 3 (lines 3-3)\n     1 | del(.http.headers.authorization, compact: true)\n     2 | del(.agent)\n>    3 | del(.kubernetes.pod_name)\n\nDIFF\n  - .agent = {\"version\": \"0.57.0\"}\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "\n━━ Step 3/3 · Executed lines 3-3 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\n(end of program)\n     1 | del(.http.headers.authorization, compact: true)\n     2 | del(.agent)\n     3 | del(.kubernetes.pod_name)\n\nDIFF\n  - .kubernetes.pod_name = \"checkout-7f9c\"\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "EVENT\n  {\n    \"environment\": \"Prod\",\n    \"http\": {\n      \"duration_ms\": 42,\n      \"status\": 200\n    },\n    \"kubernetes\": {\n      \"namespace\": \"payments\"\n    },\n    \"message\": \"request completed\",\n    \"service\": \"CHECKOUT\",\n    \"timestamp\": \"2026-12-21T00:15:00+03:00\"\n  }\n",
+      "Automatic EVENT display: on\n",
+      "Automatic LOCALS display: on\n"
+    ]
+  },
+  "filter": {
+    "program": "presentation/examples/filter.vrl",
+    "source": ".kept = []\nfor_each(array!(.logs)) -> |index, log| {\n    path = log.path\n    if path != \"/health\" {\n        .kept = push(array!(.kept), log)\n    }\n}\ndel(.logs)",
+    "event": "presentation/examples/filter.json",
+    "incoming": {
+      "logs": [
+        {
+          "path": "/health",
+          "status": 200
+        },
+        {
+          "path": "/pay",
+          "status": 503
+        },
+        {
+          "path": "/cart",
+          "status": 200
+        }
+      ]
+    },
+    "outgoing": {
+      "kept": [
+        {
+          "path": "/pay",
+          "status": 503
+        },
+        {
+          "path": "/cart",
+          "status": 200
+        }
+      ]
+    },
+    "startup": "vector 0.57.0-custom- (x86_64-unknown-linux-gnu debug=full)\nVRL Debugger 1.2.0\nn/next                 Execute next expression in the current scope\ni/into/step into        Enter if/else, for_each, or an iteration body\np/prev/previous        Previous expression\nc/continue             Run until breakpoint (before expression), error or end\nfi/finish iteration    Finish this iteration; stop before the next one\nfl/finish loop         Finish this loop; stop before the following expression\ng/goto N               Go to expression N (0 = original input)\nb/break LINE [if EXPR] Set breakpoint before a statement, optionally conditional\nuntil LINE             Run to a source statement without adding a breakpoint\nbl/breakpoints         List breakpoints\nbd/delete-breakpoint LINE  Remove breakpoint\nprint PATH             Show an event field or local (e.g. .items[0], normalized)\nwatch [PATH]           Add a watch, or list watched values\nunwatch PATH           Remove a watch\nset PATH = JSON        Change a value at this execution position\nedits [clear]          List replay edits, or remove all of them\nundo                   Remove the most recent edit and replay\ne/event                Show event\nl/locals               Show known locals\nshow event on|off      Enable/disable automatic EVENT display\nshow locals on|off     Enable/disable automatic LOCALS display\nd/diff [locals]        Show event changes, or local-variable changes\nsrc/source             Show source around current expression\nsrc all/source all     Show the entire program\nr/restart              Return to step 0 (cache retained)\nh/help                 Show commands\nq/quit                 Exit\n\n━━ Step 0/3 · Initial state ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 1 (lines 1-1)\n>    1 | .kept = []\n     2 | for_each(array!(.logs)) -> |index, log| {\n     3 |     path = log.path\n\nEVENT\n  {\n    \"logs\": [\n      {\n        \"path\": \"/health\",\n        \"status\": 200\n      },\n      {\n        \"path\": \"/pay\",\n        \"status\": 503\n      },\n      {\n        \"path\": \"/cart\",\n        \"status\": 200\n      }\n    ]\n  }\n\nLOCALS · none captured\n\nDIFF · no changes\n\nLOCALS DIFF · no changes\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+    "outputs": [
+      "Breakpoint 2: line 4 -> expression lines 4-6 if index == 1\n",
+      "Breakpoint 2: line 4 -> lines 4-6 if index == 1\n",
+      "\n━━ Step 1/3 · Breakpoint 2 · before lines 4-6 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nTop-level expression 2 in progress (lines 2-7); 1 completed\nFOR_EACH · Iteration 2 · key/index = 1 · value = {\"path\": \"/pay\", \"status\": 503}\nBody · 1/2 expressions completed; next/i execute the highlighted expression\nNested blocks inside the body execute as a whole\nSOURCE\nNext body expression (>): 2/2 (lines 4-6)\n     2 | for_each(array!(.logs)) -> |index, log| {\n     3 |     path = log.path\n>    4 |     if path != \"/health\" {\n>    5 |         .kept = push(array!(.kept), log)\n>    6 |     }\n     7 | }\n     8 | del(.logs)\n\nEVENT\n  {\n    \"kept\": [],\n    \"logs\": [\n      {\n        \"path\": \"/health\",\n        \"status\": 200\n      },\n      {\n        \"path\": \"/pay\",\n        \"status\": 503\n      },\n      {\n        \"path\": \"/cart\",\n        \"status\": 200\n      }\n    ]\n  }\n\nLOCALS · Iteration 2 · Current scope\n  index = 1\n  log = {\n    \"path\": \"/pay\",\n    \"status\": 503\n  }\n  path = \"/pay\"\n\nDIFF · no changes\n\nLOCALS DIFF\n  + .path = \"/pay\"\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      ".kept = []\n",
+      "Breakpoint removed\n",
+      "\n━━ Step 1/3 · Finished for_each iteration 2 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nTop-level expression 2 in progress (lines 2-7); 1 completed\nFOR_EACH · Iteration 3 · key/index = 2 · value = {\"path\": \"/cart\", \"status\": 200}\nnext executes this iteration; i enters its body\nSOURCE\nNext expression (>): 2 (lines 2-7)\n     1 | .kept = []\n>    2 | for_each(array!(.logs)) -> |index, log| {\n>    3 |     path = log.path\n>    4 |     if path != \"/health\" {\n>    5 |         .kept = push(array!(.kept), log)\n>    6 |     }\n>    7 | }\n     8 | del(.logs)\n\nEVENT\n  {\n    \"kept\": [\n      {\n        \"path\": \"/pay\",\n        \"status\": 503\n      }\n    ],\n    \"logs\": [\n      {\n        \"path\": \"/health\",\n        \"status\": 200\n      },\n      {\n        \"path\": \"/pay\",\n        \"status\": 503\n      },\n      {\n        \"path\": \"/cart\",\n        \"status\": 200\n      }\n    ]\n  }\n\nLOCALS · Iteration 3 · Current scope\n  index = 2\n  log = {\n    \"path\": \"/cart\",\n    \"status\": 200\n  }\nLOCALS · Completed iteration 2 · key/index = 1 · value = {\"path\": \"/pay\", \"status\": 503}\n  index = 1\n  log = {\n    \"path\": \"/pay\",\n    \"status\": 503\n  }\n  path = \"/pay\"\n\nDIFF\n  + .kept[0] = {\"path\": \"/pay\", \"status\": 503}\n\nLOCALS DIFF\n  ~ .index: 1 -> 2\n  ~ .log.path: \"/pay\" -> \"/cart\"\n  ~ .log.status: 503 -> 200\n  - .path = \"/pay\"\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "\n━━ Step 2/3 · Finished current for_each loop ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 3 (lines 8-8)\n     6 |     }\n     7 | }\n>    8 | del(.logs)\n\nEVENT\n  {\n    \"kept\": [\n      {\n        \"path\": \"/pay\",\n        \"status\": 503\n      },\n      {\n        \"path\": \"/cart\",\n        \"status\": 200\n      }\n    ],\n    \"logs\": [\n      {\n        \"path\": \"/health\",\n        \"status\": 200\n      },\n      {\n        \"path\": \"/pay\",\n        \"status\": 503\n      },\n      {\n        \"path\": \"/cart\",\n        \"status\": 200\n      }\n    ]\n  }\n\nLOCALS · Current scope · none captured\nLOCALS · Completed iteration 3 · key/index = 2 · value = {\"path\": \"/cart\", \"status\": 200}\n  index = 2\n  log = {\n    \"path\": \"/cart\",\n    \"status\": 200\n  }\n  path = \"/cart\"\n\nDIFF\n  + .kept[1] = {\"path\": \"/cart\", \"status\": 200}\n\nLOCALS DIFF\n  - .index = 2\n  - .log = {\"path\": \"/cart\", \"status\": 200}\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "\n━━ Step 3/3 · Continue · stopped at current snapshot ━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\n(end of program)\n     6 |     }\n     7 | }\n     8 | del(.logs)\n\nEVENT\n  {\n    \"kept\": [\n      {\n        \"path\": \"/pay\",\n        \"status\": 503\n      },\n      {\n        \"path\": \"/cart\",\n        \"status\": 200\n      }\n    ]\n  }\n\nLOCALS · none captured\n\nDIFF\n  - .logs = [{\"path\": \"/health\", \"status\": 200}, {\"path\": \"/pay\", \"status\": 503}, {\"path\": \"/cart\", \"status\": 200}]\n\nLOCALS DIFF · no changes\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n"
+    ]
+  },
+  "log-enrich": {
+    "program": "presentation/examples/log-enrich.vrl",
+    "source": "teams = {\"checkout\": \"payments\", \"catalog\": \"product\"}\nservice = downcase(string!(.service))\nteam = get(teams, [service]) ?? null\n.team = string(team) ?? \"unassigned\"\n.cluster = \"msk-01\"",
+    "event": "presentation/examples/log.json",
+    "incoming": {
+      "timestamp": "2026-12-21T00:15:00+03:00",
+      "message": "request completed",
+      "service": "CHECKOUT",
+      "environment": "Prod",
+      "http": {
+        "status": 200,
+        "duration_ms": 42,
+        "headers": {
+          "authorization": "Bearer example-only"
+        }
+      },
+      "kubernetes": {
+        "namespace": "payments",
+        "pod_name": "checkout-7f9c"
+      },
+      "agent": {
+        "version": "0.57.0"
+      }
+    },
+    "outgoing": {
+      "agent": {
+        "version": "0.57.0"
+      },
+      "cluster": "msk-01",
+      "environment": "Prod",
+      "http": {
+        "duration_ms": 42,
+        "headers": {
+          "authorization": "Bearer example-only"
+        },
+        "status": 200
+      },
+      "kubernetes": {
+        "namespace": "payments",
+        "pod_name": "checkout-7f9c"
+      },
+      "message": "request completed",
+      "service": "CHECKOUT",
+      "team": "payments",
+      "timestamp": "2026-12-21T00:15:00+03:00"
+    },
+    "startup": "vector 0.57.0-custom- (x86_64-unknown-linux-gnu debug=full)\nVRL Debugger 1.2.0\nn/next                 Execute next expression in the current scope\ni/into/step into        Enter if/else, for_each, or an iteration body\np/prev/previous        Previous expression\nc/continue             Run until breakpoint (before expression), error or end\nfi/finish iteration    Finish this iteration; stop before the next one\nfl/finish loop         Finish this loop; stop before the following expression\ng/goto N               Go to expression N (0 = original input)\nb/break LINE [if EXPR] Set breakpoint before a statement, optionally conditional\nuntil LINE             Run to a source statement without adding a breakpoint\nbl/breakpoints         List breakpoints\nbd/delete-breakpoint LINE  Remove breakpoint\nprint PATH             Show an event field or local (e.g. .items[0], normalized)\nwatch [PATH]           Add a watch, or list watched values\nunwatch PATH           Remove a watch\nset PATH = JSON        Change a value at this execution position\nedits [clear]          List replay edits, or remove all of them\nundo                   Remove the most recent edit and replay\ne/event                Show event\nl/locals               Show known locals\nshow event on|off      Enable/disable automatic EVENT display\nshow locals on|off     Enable/disable automatic LOCALS display\nd/diff [locals]        Show event changes, or local-variable changes\nsrc/source             Show source around current expression\nsrc all/source all     Show the entire program\nr/restart              Return to step 0 (cache retained)\nh/help                 Show commands\nq/quit                 Exit\n\n━━ Step 0/5 · Initial state ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 1 (lines 1-1)\n>    1 | teams = {\"checkout\": \"payments\", \"catalog\": \"product\"}\n     2 | service = downcase(string!(.service))\n     3 | team = get(teams, [service]) ?? null\n\nEVENT\n  {\n    \"timestamp\": \"2026-12-21T00:15:00+03:00\",\n    \"message\": \"request completed\",\n    \"service\": \"CHECKOUT\",\n    \"environment\": \"Prod\",\n    \"http\": {\n      \"status\": 200,\n      \"duration_ms\": 42,\n      \"headers\": {\n        \"authorization\": \"Bearer example-only\"\n      }\n    },\n    \"kubernetes\": {\n      \"namespace\": \"payments\",\n      \"pod_name\": \"checkout-7f9c\"\n    },\n    \"agent\": {\n      \"version\": \"0.57.0\"\n    }\n  }\n\nLOCALS · none captured\n\nDIFF · no changes\n\nLOCALS DIFF · no changes\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+    "outputs": [
+      "Breakpoint 4: line 4 -> expression lines 4-4\n",
+      "\n━━ Step 3/5 · Breakpoint 4 · before lines 4-4 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 4 (lines 4-4)\n     2 | service = downcase(string!(.service))\n     3 | team = get(teams, [service]) ?? null\n>    4 | .team = string(team) ?? \"unassigned\"\n     5 | .cluster = \"msk-01\"\n\nEVENT\n  {\n    \"agent\": {\n      \"version\": \"0.57.0\"\n    },\n    \"environment\": \"Prod\",\n    \"http\": {\n      \"duration_ms\": 42,\n      \"headers\": {\n        \"authorization\": \"Bearer example-only\"\n      },\n      \"status\": 200\n    },\n    \"kubernetes\": {\n      \"namespace\": \"payments\",\n      \"pod_name\": \"checkout-7f9c\"\n    },\n    \"message\": \"request completed\",\n    \"service\": \"CHECKOUT\",\n    \"timestamp\": \"2026-12-21T00:15:00+03:00\"\n  }\n\nLOCALS\n  service = \"checkout\"\n  team = \"payments\"\n  teams = {\n    \"catalog\": \"product\",\n    \"checkout\": \"payments\"\n  }\n\nDIFF · no changes\n\nLOCALS DIFF\n  + .team = \"payments\"\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "Breakpoint removed\n",
+      "\n━━ Step 5/5 · Continue · stopped at current snapshot ━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\n(end of program)\n     3 | team = get(teams, [service]) ?? null\n     4 | .team = string(team) ?? \"unassigned\"\n     5 | .cluster = \"msk-01\"\n\nEVENT\n  {\n    \"agent\": {\n      \"version\": \"0.57.0\"\n    },\n    \"cluster\": \"msk-01\",\n    \"environment\": \"Prod\",\n    \"http\": {\n      \"duration_ms\": 42,\n      \"headers\": {\n        \"authorization\": \"Bearer example-only\"\n      },\n      \"status\": 200\n    },\n    \"kubernetes\": {\n      \"namespace\": \"payments\",\n      \"pod_name\": \"checkout-7f9c\"\n    },\n    \"message\": \"request completed\",\n    \"service\": \"CHECKOUT\",\n    \"team\": \"payments\",\n    \"timestamp\": \"2026-12-21T00:15:00+03:00\"\n  }\n\nLOCALS\n  service = \"checkout\"\n  team = \"payments\"\n  teams = {\n    \"catalog\": \"product\",\n    \"checkout\": \"payments\"\n  }\n\nDIFF\n  + .cluster = \"msk-01\"\n\nLOCALS DIFF · no changes\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "\n━━ Step 0/5 · Restart · original event ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 1 (lines 1-1)\n>    1 | teams = {\"checkout\": \"payments\", \"catalog\": \"product\"}\n     2 | service = downcase(string!(.service))\n     3 | team = get(teams, [service]) ?? null\n\nEVENT\n  {\n    \"timestamp\": \"2026-12-21T00:15:00+03:00\",\n    \"message\": \"request completed\",\n    \"service\": \"CHECKOUT\",\n    \"environment\": \"Prod\",\n    \"http\": {\n      \"status\": 200,\n      \"duration_ms\": 42,\n      \"headers\": {\n        \"authorization\": \"Bearer example-only\"\n      }\n    },\n    \"kubernetes\": {\n      \"namespace\": \"payments\",\n      \"pod_name\": \"checkout-7f9c\"\n    },\n    \"agent\": {\n      \"version\": \"0.57.0\"\n    }\n  }\n\nLOCALS · none captured\n\nDIFF · no changes\n\nLOCALS DIFF\n  - .service = \"checkout\"\n  - .team = \"payments\"\n  - .teams = {\"catalog\": \"product\", \"checkout\": \"payments\"}\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "WATCH\n  .service = \"CHECKOUT\"\n",
+      "\n━━ Step 0/5 · Set .service ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 1 (lines 1-1)\n>    1 | teams = {\"checkout\": \"payments\", \"catalog\": \"product\"}\n     2 | service = downcase(string!(.service))\n     3 | team = get(teams, [service]) ?? null\n\nEVENT\n  {\n    \"agent\": {\n      \"version\": \"0.57.0\"\n    },\n    \"environment\": \"Prod\",\n    \"http\": {\n      \"duration_ms\": 42,\n      \"headers\": {\n        \"authorization\": \"Bearer example-only\"\n      },\n      \"status\": 200\n    },\n    \"kubernetes\": {\n      \"namespace\": \"payments\",\n      \"pod_name\": \"checkout-7f9c\"\n    },\n    \"message\": \"request completed\",\n    \"service\": \"WORKER\",\n    \"timestamp\": \"2026-12-21T00:15:00+03:00\"\n  }\n\nLOCALS · none captured\n\nDIFF\n  ~ .service: \"CHECKOUT\" -> \"WORKER\"\n\nLOCALS DIFF · no changes\n\nWATCH\n  .service = \"WORKER\"\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "WATCH\n  .service = \"WORKER\"\n",
+      "EDITS\n  1: .service = \"WORKER\" (before line 1)\n",
+      "\n━━ Step 5/5 · Continue · stopped at current snapshot ━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\n(end of program)\n     3 | team = get(teams, [service]) ?? null\n     4 | .team = string(team) ?? \"unassigned\"\n     5 | .cluster = \"msk-01\"\n\nEVENT\n  {\n    \"agent\": {\n      \"version\": \"0.57.0\"\n    },\n    \"cluster\": \"msk-01\",\n    \"environment\": \"Prod\",\n    \"http\": {\n      \"duration_ms\": 42,\n      \"headers\": {\n        \"authorization\": \"Bearer example-only\"\n      },\n      \"status\": 200\n    },\n    \"kubernetes\": {\n      \"namespace\": \"payments\",\n      \"pod_name\": \"checkout-7f9c\"\n    },\n    \"message\": \"request completed\",\n    \"service\": \"WORKER\",\n    \"team\": \"unassigned\",\n    \"timestamp\": \"2026-12-21T00:15:00+03:00\"\n  }\n\nLOCALS\n  service = \"worker\"\n  team = null\n  teams = {\n    \"catalog\": \"product\",\n    \"checkout\": \"payments\"\n  }\n\nDIFF\n  + .cluster = \"msk-01\"\n\nLOCALS DIFF · no changes\n\nWATCH\n  .service = \"WORKER\"\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "\n━━ Step 5/5 · Replay edits cleared ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\n(end of program)\n     3 | team = get(teams, [service]) ?? null\n     4 | .team = string(team) ?? \"unassigned\"\n     5 | .cluster = \"msk-01\"\n\nEVENT\n  {\n    \"agent\": {\n      \"version\": \"0.57.0\"\n    },\n    \"cluster\": \"msk-01\",\n    \"environment\": \"Prod\",\n    \"http\": {\n      \"duration_ms\": 42,\n      \"headers\": {\n        \"authorization\": \"Bearer example-only\"\n      },\n      \"status\": 200\n    },\n    \"kubernetes\": {\n      \"namespace\": \"payments\",\n      \"pod_name\": \"checkout-7f9c\"\n    },\n    \"message\": \"request completed\",\n    \"service\": \"CHECKOUT\",\n    \"team\": \"payments\",\n    \"timestamp\": \"2026-12-21T00:15:00+03:00\"\n  }\n\nLOCALS\n  service = \"checkout\"\n  team = \"payments\"\n  teams = {\n    \"catalog\": \"product\",\n    \"checkout\": \"payments\"\n  }\n\nDIFF\n  ~ .service: \"WORKER\" -> \"CHECKOUT\"\n  ~ .team: \"unassigned\" -> \"payments\"\n\nLOCALS DIFF\n  ~ .service: \"worker\" -> \"checkout\"\n  ~ .team: null -> \"payments\"\n\nWATCH\n  .service = \"CHECKOUT\"\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      ".team = \"payments\"\n",
+      "WATCH · none\n"
+    ]
+  },
+  "status": {
+    "program": "presentation/examples/status.vrl",
+    "source": ".status_code = to_int!(.status)\n.processed = true",
+    "event": "presentation/examples/status.jsonl",
+    "incoming": {
+      "status": "unknown",
+      "host": "srv02"
+    },
+    "outgoing": null,
+    "startup": "vector 0.57.0-custom- (x86_64-unknown-linux-gnu debug=full)\nVRL Debugger 1.2.0\nn/next                 Execute next expression in the current scope\ni/into/step into        Enter if/else, for_each, or an iteration body\np/prev/previous        Previous expression\nc/continue             Run until breakpoint (before expression), error or end\nfi/finish iteration    Finish this iteration; stop before the next one\nfl/finish loop         Finish this loop; stop before the following expression\ng/goto N               Go to expression N (0 = original input)\nb/break LINE [if EXPR] Set breakpoint before a statement, optionally conditional\nuntil LINE             Run to a source statement without adding a breakpoint\nbl/breakpoints         List breakpoints\nbd/delete-breakpoint LINE  Remove breakpoint\nprint PATH             Show an event field or local (e.g. .items[0], normalized)\nwatch [PATH]           Add a watch, or list watched values\nunwatch PATH           Remove a watch\nset PATH = JSON        Change a value at this execution position\nedits [clear]          List replay edits, or remove all of them\nundo                   Remove the most recent edit and replay\ne/event                Show event\nl/locals               Show known locals\nshow event on|off      Enable/disable automatic EVENT display\nshow locals on|off     Enable/disable automatic LOCALS display\nd/diff [locals]        Show event changes, or local-variable changes\nsrc/source             Show source around current expression\nsrc all/source all     Show the entire program\nr/restart              Return to step 0 (cache retained)\nh/help                 Show commands\nq/quit                 Exit\n\n━━ Step 0/2 · Initial state ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 1 (lines 1-1)\n>    1 | .status_code = to_int!(.status)\n     2 | .processed = true\n\nEVENT\n  {\n    \"status\": \"unknown\",\n    \"host\": \"srv02\"\n  }\n\nLOCALS · none captured\n\nDIFF · no changes\n\nLOCALS DIFF · no changes\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+    "outputs": [
+      "\n━━ Step 1/2 · Failed at lines 1-1 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nExecution blocked by error (!); use previous or restart\n!    1 | .status_code = to_int!(.status)\n     2 | .processed = true\n\nERROR · Execution failed [runtime]: Vector produced no result (runtime error or abort)\nVector error:\n2026-12-22T06:06:11.852584Z  INFO vector::app: Log level is enabled. level=\"info\"\nfunction call error for \"to_int\" at (15:31): Invalid integer \"unknown\": invalid digit found in string\n\nShowing last successful state: step 0\n\nEVENT\n  {\n    \"status\": \"unknown\",\n    \"host\": \"srv02\"\n  }\n\nLOCALS · none captured\n\nDIFF · no changes\n\nLOCALS DIFF · no changes\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      ".status = \"unknown\"\n",
+      "\n━━ Step 0/2 · Previous snapshot ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 1 (lines 1-1)\n>    1 | .status_code = to_int!(.status)\n     2 | .processed = true\n\nEVENT\n  {\n    \"status\": \"unknown\",\n    \"host\": \"srv02\"\n  }\n\nLOCALS · none captured\n\nDIFF · no changes\n\nLOCALS DIFF · no changes\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "\n━━ Step 0/2 · Set .status ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 1 (lines 1-1)\n>    1 | .status_code = to_int!(.status)\n     2 | .processed = true\n\nEVENT\n  {\n    \"host\": \"srv02\",\n    \"status\": \"200\"\n  }\n\nLOCALS · none captured\n\nDIFF\n  ~ .status: \"unknown\" -> \"200\"\n\nLOCALS DIFF · no changes\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "\n━━ Step 0/2 · Last edit undone ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 1 (lines 1-1)\n>    1 | .status_code = to_int!(.status)\n     2 | .processed = true\n\nEVENT\n  {\n    \"status\": \"unknown\",\n    \"host\": \"srv02\"\n  }\n\nLOCALS · none captured\n\nDIFF\n  ~ .status: \"200\" -> \"unknown\"\n\nLOCALS DIFF · no changes\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "\n━━ Step 0/2 · Set .status ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 1 (lines 1-1)\n>    1 | .status_code = to_int!(.status)\n     2 | .processed = true\n\nEVENT\n  {\n    \"host\": \"srv02\",\n    \"status\": \"200\"\n  }\n\nLOCALS · none captured\n\nDIFF\n  ~ .status: \"unknown\" -> \"200\"\n\nLOCALS DIFF · no changes\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "\n━━ Step 2/2 · Continue · stopped at current snapshot ━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\n(end of program)\n     1 | .status_code = to_int!(.status)\n     2 | .processed = true\n\nEVENT\n  {\n    \"host\": \"srv02\",\n    \"processed\": true,\n    \"status\": \"200\",\n    \"status_code\": 200\n  }\n\nLOCALS · none captured\n\nDIFF\n  + .processed = true\n\nLOCALS DIFF · no changes\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      ""
+    ],
+    "fixed": {
+      "program": "presentation/examples/status-fixed.vrl",
+      "source": ".status_code = to_int(.status) ?? 0\n.processed = true",
+      "event": "presentation/examples/status.jsonl",
+      "incoming": {
+        "status": "unknown",
+        "host": "srv02"
+      },
+      "outgoing": {
+        "host": "srv02",
+        "processed": true,
+        "status": "unknown",
+        "status_code": 0
+      },
+      "startup": "vector 0.57.0-custom- (x86_64-unknown-linux-gnu debug=full)\nVRL Debugger 1.2.0\nn/next                 Execute next expression in the current scope\ni/into/step into        Enter if/else, for_each, or an iteration body\np/prev/previous        Previous expression\nc/continue             Run until breakpoint (before expression), error or end\nfi/finish iteration    Finish this iteration; stop before the next one\nfl/finish loop         Finish this loop; stop before the following expression\ng/goto N               Go to expression N (0 = original input)\nb/break LINE [if EXPR] Set breakpoint before a statement, optionally conditional\nuntil LINE             Run to a source statement without adding a breakpoint\nbl/breakpoints         List breakpoints\nbd/delete-breakpoint LINE  Remove breakpoint\nprint PATH             Show an event field or local (e.g. .items[0], normalized)\nwatch [PATH]           Add a watch, or list watched values\nunwatch PATH           Remove a watch\nset PATH = JSON        Change a value at this execution position\nedits [clear]          List replay edits, or remove all of them\nundo                   Remove the most recent edit and replay\ne/event                Show event\nl/locals               Show known locals\nshow event on|off      Enable/disable automatic EVENT display\nshow locals on|off     Enable/disable automatic LOCALS display\nd/diff [locals]        Show event changes, or local-variable changes\nsrc/source             Show source around current expression\nsrc all/source all     Show the entire program\nr/restart              Return to step 0 (cache retained)\nh/help                 Show commands\nq/quit                 Exit\n\n━━ Step 0/2 · Initial state ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 1 (lines 1-1)\n>    1 | .status_code = to_int(.status) ?? 0\n     2 | .processed = true\n\nEVENT\n  {\n    \"status\": \"unknown\",\n    \"host\": \"srv02\"\n  }\n\nLOCALS · none captured\n\nDIFF · no changes\n\nLOCALS DIFF · no changes\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "outputs": [
+        "\n━━ Step 2/2 · Continue · stopped at current snapshot ━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\n(end of program)\n     1 | .status_code = to_int(.status) ?? 0\n     2 | .processed = true\n\nEVENT\n  {\n    \"host\": \"srv02\",\n    \"processed\": true,\n    \"status\": \"unknown\",\n    \"status_code\": 0\n  }\n\nLOCALS · none captured\n\nDIFF\n  + .processed = true\n\nLOCALS DIFF · no changes\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n"
+      ]
+    }
+  },
+  "example": {
+    "program": "example.vrl",
+    "source": "parsed = parse_json!(.message)\n.level = parsed.level\n\nif exists(parsed.user) {\n    .user = parsed.user\n    .level = parsed.user\n}\nelse {\n    .group = parsed.group\n}\n\ndel(.message)\n.processed = true\n\n# Array iteration: normalize names, update elements and accumulate a total.\n.items = [\n    {\"name\": \" apple \", \"quantity\": 2, \"price\": 10},\n    {\"name\": \"pear\", \"quantity\": 1, \"price\": 7},\n    {\"name\": \" banana\", \"quantity\": 3, \"price\": 5}\n]\n.total = 0\n.names = []\n.large_count = 0\nfor_each(array!(.items)) -> |index, item| {\n    name = string!(item.name)\n    name = strip_whitespace(name)\n    name = upcase(name)\n    quantity = to_int!(item.quantity)\n    price = to_int!(item.price)\n    amount = quantity * price\n    .total = int!(.total) + amount\n    .names = push(array!(.names), name)\n    .items = set!(.items, [index, \"amount\"], amount)\n    if amount >= 20 {\n        .large_count = int!(.large_count) + 1\n    }\n}\n\n# Object iteration: inspect string keys and values in FOR_EACH / LOCALS.\n.labels = {\"env\": \"dev\", \"team\": \"ops\"}\n.normalized_labels = {}\nfor_each(object!(.labels)) -> |key, value| {\n    normalized = upcase(string!(value))\n    .normalized_labels = set!(.normalized_labels, [key], normalized)\n}\n\n# Nested loop: each outer iteration performs the entire inner loop.\n.pairs = []\nfor_each([\"A\", \"B\"]) -> |outer_index, letter| {\n    for_each([1, 2]) -> |inner_index, number| {\n        pair = string!(letter) + \"-\" + to_string(number)\n        .pairs = push(array!(.pairs), pair)\n    }\n}\n\n# Empty collections complete immediately, without entering an iteration.\n.empty = []\nfor_each(array!(.empty)) -> |index, item| {\n    .unexpected = item\n}\n\n# Other operations: arrays, strings, numeric values, booleans and deletion.\n.unique_names = unique(array!(.names))\n.name_text = join!(array!(.names), \", \")\n.average = to_float!(.total) / 3.0\n.has_large_items = int!(.large_count) > 0\n.scratch = {\"remove_me\": true}\ndel(.scratch)\n\n# A loop inside an if: enter the if, then enter the loop separately.\nif int!(.total) >= 40 {\n    .category = \"large\"\n    .discounts = []\n    for_each([5, 10]) -> |index, discount| {\n        .discounts = push(array!(.discounts), discount)\n    }\n} else {\n    .category = \"small\"\n}\n\n# Recoverable parse failure: inspect both locals and step into the selected branch.\ndecoded, parse_error = parse_json(\"not json\")\nif parse_error != null {\n    .parse_status = \"handled error\"\n} else {\n    .decoded = decoded\n}\n\n# Optional runtime failure: set \"debug_fail\": true in a copy of event.json.\n# Iterations 1 and 2 succeed; iteration 3 fails and preserves the previous snapshot.\nif .debug_fail == true {\n    for_each([\"1\", \"2\", \"bad\"]) -> |index, text| {\n        .debug_value = parse_json!(text)\n    }\n}",
+    "event": "event.json",
+    "incoming": {
+      "message": "{\"level\":\"INFO\",\"group\":\"xxx\",\"user\":\"alice\"}",
+      "host": "srv01"
+    },
+    "outgoing": {
+      "average": 14,
+      "category": "large",
+      "discounts": [
+        5,
+        10
+      ],
+      "empty": [],
+      "has_large_items": true,
+      "host": "srv01",
+      "items": [
+        {
+          "amount": 20,
+          "name": " apple ",
+          "price": 10,
+          "quantity": 2
+        },
+        {
+          "amount": 7,
+          "name": "pear",
+          "price": 7,
+          "quantity": 1
+        },
+        {
+          "amount": 15,
+          "name": " banana",
+          "price": 5,
+          "quantity": 3
+        }
+      ],
+      "labels": {
+        "env": "dev",
+        "team": "ops"
+      },
+      "large_count": 1,
+      "level": "alice",
+      "name_text": "APPLE, PEAR, BANANA",
+      "names": [
+        "APPLE",
+        "PEAR",
+        "BANANA"
+      ],
+      "normalized_labels": {
+        "env": "DEV",
+        "team": "OPS"
+      },
+      "pairs": [
+        "A-1",
+        "A-2",
+        "B-1",
+        "B-2"
+      ],
+      "parse_status": "handled error",
+      "processed": true,
+      "total": 42,
+      "unique_names": [
+        "APPLE",
+        "PEAR",
+        "BANANA"
+      ],
+      "user": "alice"
+    },
+    "startup": "vector 0.57.0-custom- (x86_64-unknown-linux-gnu debug=full)\nVRL Debugger 1.2.0\nn/next                 Execute next expression in the current scope\ni/into/step into        Enter if/else, for_each, or an iteration body\np/prev/previous        Previous expression\nc/continue             Run until breakpoint (before expression), error or end\nfi/finish iteration    Finish this iteration; stop before the next one\nfl/finish loop         Finish this loop; stop before the following expression\ng/goto N               Go to expression N (0 = original input)\nb/break LINE [if EXPR] Set breakpoint before a statement, optionally conditional\nuntil LINE             Run to a source statement without adding a breakpoint\nbl/breakpoints         List breakpoints\nbd/delete-breakpoint LINE  Remove breakpoint\nprint PATH             Show an event field or local (e.g. .items[0], normalized)\nwatch [PATH]           Add a watch, or list watched values\nunwatch PATH           Remove a watch\nset PATH = JSON        Change a value at this execution position\nedits [clear]          List replay edits, or remove all of them\nundo                   Remove the most recent edit and replay\ne/event                Show event\nl/locals               Show known locals\nshow event on|off      Enable/disable automatic EVENT display\nshow locals on|off     Enable/disable automatic LOCALS display\nd/diff [locals]        Show event changes, or local-variable changes\nsrc/source             Show source around current expression\nsrc all/source all     Show the entire program\nr/restart              Return to step 0 (cache retained)\nh/help                 Show commands\nq/quit                 Exit\n\n━━ Step 0/27 · Initial state ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 1 (lines 1-1)\n>    1 | parsed = parse_json!(.message)\n     2 | .level = parsed.level\n     3 | \n\nEVENT\n  {\n    \"message\": \"{\\\"level\\\":\\\"INFO\\\",\\\"group\\\":\\\"xxx\\\",\\\"user\\\":\\\"alice\\\"}\",\n    \"host\": \"srv01\"\n  }\n\nLOCALS · none captured\n\nDIFF · no changes\n\nLOCALS DIFF · no changes\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+    "outputs": [
+      "\n━━ Step 1/27 · Executed lines 1-1 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 2 (lines 2-2)\n     1 | parsed = parse_json!(.message)\n>    2 | .level = parsed.level\n     3 | \n     4 | if exists(parsed.user) {\n\nEVENT\n  {\n    \"host\": \"srv01\",\n    \"message\": \"{\\\"level\\\":\\\"INFO\\\",\\\"group\\\":\\\"xxx\\\",\\\"user\\\":\\\"alice\\\"}\"\n  }\n\nLOCALS\n  parsed = {\n    \"group\": \"xxx\",\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\n\nDIFF · no changes\n\nLOCALS DIFF\n  + .parsed = {\"group\": \"xxx\", \"level\": \"INFO\", \"user\": \"alice\"}\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "parsed = {\n  \"group\": \"xxx\",\n  \"level\": \"INFO\",\n  \"user\": \"alice\"\n}\n",
+      "\n━━ Step 2/27 · Executed lines 2-2 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 3 (lines 4-10)\n     2 | .level = parsed.level\n     3 | \n>    4 | if exists(parsed.user) {\n>    5 |     .user = parsed.user\n>    6 |     .level = parsed.user\n>    7 | }\n>    8 | else {\n>    9 |     .group = parsed.group\n>   10 | }\n    11 | \n    12 | del(.message)\n\nEVENT\n  {\n    \"host\": \"srv01\",\n    \"level\": \"INFO\",\n    \"message\": \"{\\\"level\\\":\\\"INFO\\\",\\\"group\\\":\\\"xxx\\\",\\\"user\\\":\\\"alice\\\"}\"\n  }\n\nLOCALS\n  parsed = {\n    \"group\": \"xxx\",\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\n\nDIFF\n  + .level = \"INFO\"\n\nLOCALS DIFF · no changes\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "\n━━ Step 2/27 · Step into at lines 4-10 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nTop-level expression 3 in progress (lines 4-10); 2 completed\nInside if/else (next executes the highlighted expression)\nSOURCE\nNext expression (>): 1 (lines 5-5)\n     3 | \n     4 | if exists(parsed.user) {\n>    5 |     .user = parsed.user\n     6 |     .level = parsed.user\n     7 | }\n\nEVENT\n  {\n    \"host\": \"srv01\",\n    \"level\": \"INFO\",\n    \"message\": \"{\\\"level\\\":\\\"INFO\\\",\\\"group\\\":\\\"xxx\\\",\\\"user\\\":\\\"alice\\\"}\"\n  }\n\nLOCALS\n  parsed = {\n    \"group\": \"xxx\",\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\n\nDIFF · no changes\n\nLOCALS DIFF · no changes\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "\n━━ Step 2/27 · Executed lines 5-5 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nTop-level expression 3 in progress (lines 4-10); 2 completed\nInside if/else (next executes the highlighted expression)\nSOURCE\nNext expression (>): 2 (lines 6-6)\n     4 | if exists(parsed.user) {\n     5 |     .user = parsed.user\n>    6 |     .level = parsed.user\n     7 | }\n     8 | else {\n\nEVENT\n  {\n    \"host\": \"srv01\",\n    \"level\": \"INFO\",\n    \"message\": \"{\\\"level\\\":\\\"INFO\\\",\\\"group\\\":\\\"xxx\\\",\\\"user\\\":\\\"alice\\\"}\",\n    \"user\": \"alice\"\n  }\n\nLOCALS\n  parsed = {\n    \"group\": \"xxx\",\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\n\nDIFF\n  + .user = \"alice\"\n\nLOCALS DIFF · no changes\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "\n━━ Step 3/27 · Executed lines 6-6 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 4 (lines 12-12)\n    10 | }\n    11 | \n>   12 | del(.message)\n    13 | .processed = true\n    14 | \n\nEVENT\n  {\n    \"host\": \"srv01\",\n    \"level\": \"alice\",\n    \"message\": \"{\\\"level\\\":\\\"INFO\\\",\\\"group\\\":\\\"xxx\\\",\\\"user\\\":\\\"alice\\\"}\",\n    \"user\": \"alice\"\n  }\n\nLOCALS\n  parsed = {\n    \"group\": \"xxx\",\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\n\nDIFF\n  ~ .level: \"INFO\" -> \"alice\"\n\nLOCALS DIFF · no changes\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "Automatic EVENT display: off\n",
+      "Breakpoint 10: line 31 -> expression lines 31-31 if index == 1\n",
+      "\n━━ Step 9/27 · Breakpoint 10 · before lines 31-31 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nTop-level expression 10 in progress (lines 24-37); 9 completed\nFOR_EACH · Iteration 2 · key/index = 1 · value = {\"name\": \"pear\", \"price\": 7, \"quantity\": 1}\nBody · 6/10 expressions completed; next/i execute the highlighted expression\nNested blocks inside the body execute as a whole\nSOURCE\nNext body expression (>): 7/10 (lines 31-31)\n    29 |     price = to_int!(item.price)\n    30 |     amount = quantity * price\n>   31 |     .total = int!(.total) + amount\n    32 |     .names = push(array!(.names), name)\n    33 |     .items = set!(.items, [index, \"amount\"], amount)\n\nLOCALS · Iteration 2 · Current scope\n  amount = 7\n  index = 1\n  item = {\n    \"name\": \"pear\",\n    \"price\": 7,\n    \"quantity\": 1\n  }\n  name = \"PEAR\"\n  parsed = {\n    \"group\": \"xxx\",\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\n  price = 7\n  quantity = 1\n\nDIFF · no changes\n\nLOCALS DIFF\n  + .amount = 7\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "WATCH\n  .total = 20\n",
+      "\n━━ Step 9/27 · Executed lines 31-31 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nTop-level expression 10 in progress (lines 24-37); 9 completed\nFOR_EACH · Iteration 2 · key/index = 1 · value = {\"name\": \"pear\", \"price\": 7, \"quantity\": 1}\nBody · 7/10 expressions completed; next/i execute the highlighted expression\nNested blocks inside the body execute as a whole\nSOURCE\nNext body expression (>): 8/10 (lines 32-32)\n    30 |     amount = quantity * price\n    31 |     .total = int!(.total) + amount\n>   32 |     .names = push(array!(.names), name)\n    33 |     .items = set!(.items, [index, \"amount\"], amount)\n    34 |     if amount >= 20 {\n\nLOCALS · Iteration 2 · Current scope\n  amount = 7\n  index = 1\n  item = {\n    \"name\": \"pear\",\n    \"price\": 7,\n    \"quantity\": 1\n  }\n  name = \"PEAR\"\n  parsed = {\n    \"group\": \"xxx\",\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\n  price = 7\n  quantity = 1\n\nDIFF\n  ~ .total: 20 -> 27\n\nLOCALS DIFF · no changes\n\nWATCH\n  .total = 27\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "\n━━ Step 9/27 · Finished for_each iteration 2 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nTop-level expression 10 in progress (lines 24-37); 9 completed\nFOR_EACH · Iteration 3 · key/index = 2 · value = {\"name\": \" banana\", \"price\": 5, \"quantity\": 3}\nnext executes this iteration; i enters its body\nSOURCE\nNext expression (>): 10 (lines 24-37)\n    22 | .names = []\n    23 | .large_count = 0\n>   24 | for_each(array!(.items)) -> |index, item| {\n>   25 |     name = string!(item.name)\n>   26 |     name = strip_whitespace(name)\n>   27 |     name = upcase(name)\n>   28 |     quantity = to_int!(item.quantity)\n>   29 |     price = to_int!(item.price)\n>   30 |     amount = quantity * price\n>   31 |     .total = int!(.total) + amount\n>   32 |     .names = push(array!(.names), name)\n>   33 |     .items = set!(.items, [index, \"amount\"], amount)\n>   34 |     if amount >= 20 {\n>   35 |         .large_count = int!(.large_count) + 1\n>   36 |     }\n>   37 | }\n    38 | \n    39 | # Object iteration: inspect string keys and values in FOR_EACH / LOCALS.\n\nLOCALS · Iteration 3 · Current scope\n  index = 2\n  item = {\n    \"name\": \" banana\",\n    \"price\": 5,\n    \"quantity\": 3\n  }\n  parsed = {\n    \"group\": \"xxx\",\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\nLOCALS · Completed iteration 2 · key/index = 1 · value = {\"name\": \"pear\", \"price\": 7, \"quantity\": 1}\n  amount = 7\n  index = 1\n  item = {\n    \"name\": \"pear\",\n    \"price\": 7,\n    \"quantity\": 1\n  }\n  name = \"PEAR\"\n  price = 7\n  quantity = 1\n\nDIFF\n  + .items[1].amount = 7\n  + .names[1] = \"PEAR\"\n\nLOCALS DIFF\n  ~ .index: 1 -> 2\n  ~ .item.name: \"pear\" -> \" banana\"\n  ~ .item.price: 7 -> 5\n  ~ .item.quantity: 1 -> 3\n  - .amount = 7\n  - .name = \"PEAR\"\n  - .price = 7\n  - .quantity = 1\n\nWATCH\n  .total = 27\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "\n━━ Step 10/27 · Finished current for_each loop ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 11 (lines 40-40)\n    38 | \n    39 | # Object iteration: inspect string keys and values in FOR_EACH / LOCALS.\n>   40 | .labels = {\"env\": \"dev\", \"team\": \"ops\"}\n    41 | .normalized_labels = {}\n    42 | for_each(object!(.labels)) -> |key, value| {\n\nLOCALS · Current scope\n  parsed = {\n    \"group\": \"xxx\",\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\nLOCALS · Completed iteration 3 · key/index = 2 · value = {\"name\": \" banana\", \"price\": 5, \"quantity\": 3}\n  amount = 15\n  index = 2\n  item = {\n    \"name\": \" banana\",\n    \"price\": 5,\n    \"quantity\": 3\n  }\n  name = \"BANANA\"\n  price = 5\n  quantity = 3\n\nDIFF\n  + .items[2].amount = 15\n  + .names[2] = \"BANANA\"\n  ~ .total: 27 -> 42\n\nLOCALS DIFF\n  - .index = 2\n  - .item = {\"name\": \" banana\", \"price\": 5, \"quantity\": 3}\n\nWATCH\n  .total = 42\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "Breakpoint removed\n",
+      "\n━━ Step 12/27 · Until line 43 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nTop-level expression 13 in progress (lines 42-45); 12 completed\nFOR_EACH · Iteration 1 · key/index = \"env\" · value = \"dev\"\nBody · 0/2 expressions completed; next/i execute the highlighted expression\nNested blocks inside the body execute as a whole\nSOURCE\nNext body expression (>): 1/2 (lines 43-43)\n    41 | .normalized_labels = {}\n    42 | for_each(object!(.labels)) -> |key, value| {\n>   43 |     normalized = upcase(string!(value))\n    44 |     .normalized_labels = set!(.normalized_labels, [key], normalized)\n    45 | }\n\nLOCALS · Iteration 1 · Current scope\n  key = \"env\"\n  parsed = {\n    \"group\": \"xxx\",\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\n  value = \"dev\"\n\nDIFF · no changes\n\nLOCALS DIFF · no changes\n\nWATCH\n  .total = 42\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "key = \"env\"\n",
+      "\n━━ Step 12/27 · Executed lines 43-43 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nTop-level expression 13 in progress (lines 42-45); 12 completed\nFOR_EACH · Iteration 1 · key/index = \"env\" · value = \"dev\"\nBody · 1/2 expressions completed; next/i execute the highlighted expression\nNested blocks inside the body execute as a whole\nSOURCE\nNext body expression (>): 2/2 (lines 44-44)\n    42 | for_each(object!(.labels)) -> |key, value| {\n    43 |     normalized = upcase(string!(value))\n>   44 |     .normalized_labels = set!(.normalized_labels, [key], normalized)\n    45 | }\n    46 | \n\nLOCALS · Iteration 1 · Current scope\n  key = \"env\"\n  normalized = \"DEV\"\n  parsed = {\n    \"group\": \"xxx\",\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\n  value = \"dev\"\n\nDIFF · no changes\n\nLOCALS DIFF\n  + .normalized = \"DEV\"\n\nWATCH\n  .total = 42\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "\n━━ Step 13/27 · Finished current for_each loop ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 14 (lines 48-48)\n    46 | \n    47 | # Nested loop: each outer iteration performs the entire inner loop.\n>   48 | .pairs = []\n    49 | for_each([\"A\", \"B\"]) -> |outer_index, letter| {\n    50 |     for_each([1, 2]) -> |inner_index, number| {\n\nLOCALS · Current scope\n  parsed = {\n    \"group\": \"xxx\",\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\nLOCALS · Completed iteration 2 · key/index = \"team\" · value = \"ops\"\n  key = \"team\"\n  normalized = \"OPS\"\n  value = \"ops\"\n\nDIFF\n  + .normalized_labels.team = \"OPS\"\n\nLOCALS DIFF\n  - .key = \"team\"\n  - .value = \"ops\"\n\nWATCH\n  .total = 42\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      ".normalized_labels = {\n  \"env\": \"DEV\",\n  \"team\": \"OPS\"\n}\n",
+      "\n━━ Step 14/27 · Until line 49 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 15 (lines 49-54)\n    47 | # Nested loop: each outer iteration performs the entire inner loop.\n    48 | .pairs = []\n>   49 | for_each([\"A\", \"B\"]) -> |outer_index, letter| {\n>   50 |     for_each([1, 2]) -> |inner_index, number| {\n>   51 |         pair = string!(letter) + \"-\" + to_string(number)\n>   52 |         .pairs = push(array!(.pairs), pair)\n>   53 |     }\n>   54 | }\n    55 | \n    56 | # Empty collections complete immediately, without entering an iteration.\n\nLOCALS\n  parsed = {\n    \"group\": \"xxx\",\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\n\nDIFF\n  + .pairs = []\n\nLOCALS DIFF · no changes\n\nWATCH\n  .total = 42\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "\n━━ Step 14/27 · Step into at lines 49-54 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nTop-level expression 15 in progress (lines 49-54); 14 completed\nFOR_EACH · Iteration 1 · key/index = 0 · value = \"A\"\nnext executes this iteration; i enters its body\nSOURCE\nNext expression (>): 15 (lines 49-54)\n    47 | # Nested loop: each outer iteration performs the entire inner loop.\n    48 | .pairs = []\n>   49 | for_each([\"A\", \"B\"]) -> |outer_index, letter| {\n>   50 |     for_each([1, 2]) -> |inner_index, number| {\n>   51 |         pair = string!(letter) + \"-\" + to_string(number)\n>   52 |         .pairs = push(array!(.pairs), pair)\n>   53 |     }\n>   54 | }\n    55 | \n    56 | # Empty collections complete immediately, without entering an iteration.\n\nLOCALS · Iteration 1 · Current scope\n  letter = \"A\"\n  outer_index = 0\n  parsed = {\n    \"group\": \"xxx\",\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\n\nDIFF · no changes\n\nLOCALS DIFF\n  + .letter = \"A\"\n  + .outer_index = 0\n\nWATCH\n  .total = 42\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "\n━━ Step 14/27 · Finished for_each iteration 1 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nTop-level expression 15 in progress (lines 49-54); 14 completed\nFOR_EACH · Iteration 2 · key/index = 1 · value = \"B\"\nnext executes this iteration; i enters its body\nSOURCE\nNext expression (>): 15 (lines 49-54)\n    47 | # Nested loop: each outer iteration performs the entire inner loop.\n    48 | .pairs = []\n>   49 | for_each([\"A\", \"B\"]) -> |outer_index, letter| {\n>   50 |     for_each([1, 2]) -> |inner_index, number| {\n>   51 |         pair = string!(letter) + \"-\" + to_string(number)\n>   52 |         .pairs = push(array!(.pairs), pair)\n>   53 |     }\n>   54 | }\n    55 | \n    56 | # Empty collections complete immediately, without entering an iteration.\n\nLOCALS · Iteration 2 · Current scope\n  letter = \"B\"\n  outer_index = 1\n  parsed = {\n    \"group\": \"xxx\",\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\nLOCALS · Completed iteration 1 · key/index = 0 · value = \"A\"\n  letter = \"A\"\n  outer_index = 0\n\nDIFF\n  + .pairs[0] = \"A-1\"\n  + .pairs[1] = \"A-2\"\n\nLOCALS DIFF\n  ~ .letter: \"A\" -> \"B\"\n  ~ .outer_index: 0 -> 1\n\nWATCH\n  .total = 42\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "\n━━ Step 15/27 · Finished current for_each loop ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 16 (lines 57-57)\n    55 | \n    56 | # Empty collections complete immediately, without entering an iteration.\n>   57 | .empty = []\n    58 | for_each(array!(.empty)) -> |index, item| {\n    59 |     .unexpected = item\n\nLOCALS · Current scope\n  parsed = {\n    \"group\": \"xxx\",\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\nLOCALS · Completed iteration 2 · key/index = 1 · value = \"B\"\n  letter = \"B\"\n  outer_index = 1\n\nDIFF\n  + .pairs[2] = \"B-1\"\n  + .pairs[3] = \"B-2\"\n\nLOCALS DIFF\n  - .letter = \"B\"\n  - .outer_index = 1\n\nWATCH\n  .total = 42\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      ".pairs = [\n  \"A-1\",\n  \"A-2\",\n  \"B-1\",\n  \"B-2\"\n]\n",
+      "\n━━ Step 16/27 · Until line 58 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 17 (lines 58-60)\n    56 | # Empty collections complete immediately, without entering an iteration.\n    57 | .empty = []\n>   58 | for_each(array!(.empty)) -> |index, item| {\n>   59 |     .unexpected = item\n>   60 | }\n    61 | \n    62 | # Other operations: arrays, strings, numeric values, booleans and deletion.\n\nLOCALS\n  parsed = {\n    \"group\": \"xxx\",\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\n\nDIFF\n  + .empty = []\n\nLOCALS DIFF · no changes\n\nWATCH\n  .total = 42\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "\n━━ Step 17/27 · Step into at lines 58-60 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 18 (lines 63-63)\n    61 | \n    62 | # Other operations: arrays, strings, numeric values, booleans and deletion.\n>   63 | .unique_names = unique(array!(.names))\n    64 | .name_text = join!(array!(.names), \", \")\n    65 | .average = to_float!(.total) / 3.0\n\nLOCALS\n  parsed = {\n    \"group\": \"xxx\",\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\n\nDIFF · no changes\n\nLOCALS DIFF · no changes\n\nWATCH\n  .total = 42\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "\n━━ Step 23/27 · Until line 71 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 24 (lines 71-79)\n    69 | \n    70 | # A loop inside an if: enter the if, then enter the loop separately.\n>   71 | if int!(.total) >= 40 {\n>   72 |     .category = \"large\"\n>   73 |     .discounts = []\n>   74 |     for_each([5, 10]) -> |index, discount| {\n>   75 |         .discounts = push(array!(.discounts), discount)\n>   76 |     }\n>   77 | } else {\n>   78 |     .category = \"small\"\n>   79 | }\n    80 | \n    81 | # Recoverable parse failure: inspect both locals and step into the selected branch.\n\nLOCALS\n  parsed = {\n    \"group\": \"xxx\",\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\n\nDIFF\n  - .scratch = {\"remove_me\": true}\n\nLOCALS DIFF · no changes\n\nWATCH\n  .total = 42\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      ".average = 14.0\n",
+      "\n━━ Step 23/27 · Step into at lines 71-79 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nTop-level expression 24 in progress (lines 71-79); 23 completed\nInside if/else (next executes the highlighted expression)\nSOURCE\nNext expression (>): 1 (lines 72-72)\n    70 | # A loop inside an if: enter the if, then enter the loop separately.\n    71 | if int!(.total) >= 40 {\n>   72 |     .category = \"large\"\n    73 |     .discounts = []\n    74 |     for_each([5, 10]) -> |index, discount| {\n\nLOCALS\n  parsed = {\n    \"group\": \"xxx\",\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\n\nDIFF · no changes\n\nLOCALS DIFF · no changes\n\nWATCH\n  .total = 42\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "\n━━ Step 23/27 · Executed lines 72-72 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nTop-level expression 24 in progress (lines 71-79); 23 completed\nInside if/else (next executes the highlighted expression)\nSOURCE\nNext expression (>): 2 (lines 73-73)\n    71 | if int!(.total) >= 40 {\n    72 |     .category = \"large\"\n>   73 |     .discounts = []\n    74 |     for_each([5, 10]) -> |index, discount| {\n    75 |         .discounts = push(array!(.discounts), discount)\n\nLOCALS\n  parsed = {\n    \"group\": \"xxx\",\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\n\nDIFF\n  + .category = \"large\"\n\nLOCALS DIFF · no changes\n\nWATCH\n  .total = 42\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "\n━━ Step 23/27 · Executed lines 73-73 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nTop-level expression 24 in progress (lines 71-79); 23 completed\nInside if/else (next executes the highlighted expression)\nSOURCE\nNext expression (>): 3 (lines 74-76)\n    72 |     .category = \"large\"\n    73 |     .discounts = []\n>   74 |     for_each([5, 10]) -> |index, discount| {\n>   75 |         .discounts = push(array!(.discounts), discount)\n>   76 |     }\n    77 | } else {\n    78 |     .category = \"small\"\n\nLOCALS\n  parsed = {\n    \"group\": \"xxx\",\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\n\nDIFF\n  + .discounts = []\n\nLOCALS DIFF · no changes\n\nWATCH\n  .total = 42\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "\n━━ Step 23/27 · Step into at lines 74-76 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nTop-level expression 24 in progress (lines 71-79); 23 completed\nFOR_EACH · Iteration 1 · key/index = 0 · value = 5\nnext executes this iteration; i enters its body\nSOURCE\nNext expression (>): 3 (lines 74-76)\n    72 |     .category = \"large\"\n    73 |     .discounts = []\n>   74 |     for_each([5, 10]) -> |index, discount| {\n>   75 |         .discounts = push(array!(.discounts), discount)\n>   76 |     }\n    77 | } else {\n    78 |     .category = \"small\"\n\nLOCALS · Iteration 1 · Current scope\n  discount = 5\n  index = 0\n  parsed = {\n    \"group\": \"xxx\",\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\n\nDIFF · no changes\n\nLOCALS DIFF\n  + .discount = 5\n  + .index = 0\n\nWATCH\n  .total = 42\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "\n━━ Step 24/27 · Finished current for_each loop ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 25 (lines 82-82)\n    80 | \n    81 | # Recoverable parse failure: inspect both locals and step into the selected branch.\n>   82 | decoded, parse_error = parse_json(\"not json\")\n    83 | if parse_error != null {\n    84 |     .parse_status = \"handled error\"\n\nLOCALS · Current scope\n  parsed = {\n    \"group\": \"xxx\",\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\nLOCALS · Completed iteration 2 · key/index = 1 · value = 10\n  discount = 10\n  index = 1\n\nDIFF\n  + .discounts[1] = 10\n\nLOCALS DIFF\n  - .discount = 10\n  - .index = 1\n\nWATCH\n  .total = 42\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      ".discounts = [\n  5,\n  10\n]\n",
+      "\n━━ Step 25/27 · Executed lines 82-82 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 26 (lines 83-87)\n    81 | # Recoverable parse failure: inspect both locals and step into the selected branch.\n    82 | decoded, parse_error = parse_json(\"not json\")\n>   83 | if parse_error != null {\n>   84 |     .parse_status = \"handled error\"\n>   85 | } else {\n>   86 |     .decoded = decoded\n>   87 | }\n    88 | \n    89 | # Optional runtime failure: set \"debug_fail\": true in a copy of event.json.\n\nLOCALS\n  decoded = null\n  parse_error = \"function call error for \\\"parse_json\\\" at (1807:1829): unable to parse json: expected ident at line 1 column 2\"\n  parsed = {\n    \"group\": \"xxx\",\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\n\nDIFF · no changes\n\nLOCALS DIFF\n  + .decoded = null\n  + .parse_error = \"function call error for \\\"parse_json\\\" at (1807:1829): unable to parse json: expected ident at line 1 column 2\"\n\nWATCH\n  .total = 42\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "parse_error = \"function call error for \\\"parse_json\\\" at (1807:1829): unable to parse json: expected ident at line 1 column 2\"\n",
+      "\n━━ Step 25/27 · Step into at lines 83-87 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nTop-level expression 26 in progress (lines 83-87); 25 completed\nInside if/else (next executes the highlighted expression)\nSOURCE\nNext expression (>): 1 (lines 84-84)\n    82 | decoded, parse_error = parse_json(\"not json\")\n    83 | if parse_error != null {\n>   84 |     .parse_status = \"handled error\"\n    85 | } else {\n    86 |     .decoded = decoded\n\nLOCALS\n  decoded = null\n  parse_error = \"function call error for \\\"parse_json\\\" at (1807:1829): unable to parse json: expected ident at line 1 column 2\"\n  parsed = {\n    \"group\": \"xxx\",\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\n\nDIFF · no changes\n\nLOCALS DIFF · no changes\n\nWATCH\n  .total = 42\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "\n━━ Step 26/27 · Executed lines 84-84 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\nNext expression (>): 27 (lines 91-95)\n    89 | # Optional runtime failure: set \"debug_fail\": true in a copy of event.json.\n    90 | # Iterations 1 and 2 succeed; iteration 3 fails and preserves the previous snapshot.\n>   91 | if .debug_fail == true {\n>   92 |     for_each([\"1\", \"2\", \"bad\"]) -> |index, text| {\n>   93 |         .debug_value = parse_json!(text)\n>   94 |     }\n>   95 | }\n\nLOCALS\n  decoded = null\n  parse_error = \"function call error for \\\"parse_json\\\" at (1807:1829): unable to parse json: expected ident at line 1 column 2\"\n  parsed = {\n    \"group\": \"xxx\",\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\n\nDIFF\n  + .parse_status = \"handled error\"\n\nLOCALS DIFF · no changes\n\nWATCH\n  .total = 42\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "\n━━ Step 27/27 · Continue · stopped at current snapshot ━━━━━━━━━━━━━━━━━━━━━━━━━\nSOURCE\n(end of program)\n    89 | # Optional runtime failure: set \"debug_fail\": true in a copy of event.json.\n    90 | # Iterations 1 and 2 succeed; iteration 3 fails and preserves the previous snapshot.\n    91 | if .debug_fail == true {\n    92 |     for_each([\"1\", \"2\", \"bad\"]) -> |index, text| {\n    93 |         .debug_value = parse_json!(text)\n    94 |     }\n    95 | }\n\nLOCALS\n  decoded = null\n  parse_error = \"function call error for \\\"parse_json\\\" at (1807:1829): unable to parse json: expected ident at line 1 column 2\"\n  parsed = {\n    \"group\": \"xxx\",\n    \"level\": \"INFO\",\n    \"user\": \"alice\"\n  }\n\nDIFF · no changes\n\nLOCALS DIFF · no changes\n\nWATCH\n  .total = 42\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n",
+      "EVENT\n  {\n    \"average\": 14.0,\n    \"category\": \"large\",\n    \"discounts\": [\n      5,\n      10\n    ],\n    \"empty\": [],\n    \"has_large_items\": true,\n    \"host\": \"srv01\",\n    \"items\": [\n      {\n        \"amount\": 20,\n        \"name\": \" apple \",\n        \"price\": 10,\n        \"quantity\": 2\n      },\n      {\n        \"amount\": 7,\n        \"name\": \"pear\",\n        \"price\": 7,\n        \"quantity\": 1\n      },\n      {\n        \"amount\": 15,\n        \"name\": \" banana\",\n        \"price\": 5,\n        \"quantity\": 3\n      }\n    ],\n    \"labels\": {\n      \"env\": \"dev\",\n      \"team\": \"ops\"\n    },\n    \"large_count\": 1,\n    \"level\": \"alice\",\n    \"name_text\": \"APPLE, PEAR, BANANA\",\n    \"names\": [\n      \"APPLE\",\n      \"PEAR\",\n      \"BANANA\"\n    ],\n    \"normalized_labels\": {\n      \"env\": \"DEV\",\n      \"team\": \"OPS\"\n    },\n    \"pairs\": [\n      \"A-1\",\n      \"A-2\",\n      \"B-1\",\n      \"B-2\"\n    ],\n    \"parse_status\": \"handled error\",\n    \"processed\": true,\n    \"total\": 42,\n    \"unique_names\": [\n      \"APPLE\",\n      \"PEAR\",\n      \"BANANA\"\n    ],\n    \"user\": \"alice\"\n  }\n"
+    ]
+  }
+};
+"use strict";
+
+const byId = id => document.getElementById(id);
+let task = 0;
+let stage = 0;
+
+function node(tag, text, className) {
+  const element = document.createElement(tag);
+  if (text) element.textContent = text;
+  if (className) element.className = className;
+  return element;
+}
+
+function link(title, active, onClick) {
+  const button = node("button", title);
+  if (active) button.setAttribute("aria-current", "step");
+  button.onclick = onClick;
+  return button;
+}
+
+function launch(example) {
+  const index = example.event.endsWith(".jsonl") ? " --event-index 2" : "";
+  return "python3 vrl_debug.py --vector ./vector --program " + example.program +
+    " --input " + example.event + index;
+}
+
+function source(example) {
+  const panel = node("section");
+  panel.append(node("h2", "VRL · " + example.program.split("/").pop()));
+  const code = node("pre", "", "source");
+  example.source.split("\n").forEach((line, index) => {
+    code.append(node("span", String(index + 1).padStart(2) + "  ", "number"), line + "\n");
+  });
+  panel.append(code);
+  return panel;
+}
+
+function jsonPanel(title, value) {
+  const panel = node("section");
+  const content = value === null
+    ? 'Обработка прервана. Событие не сформировано.\nInvalid integer "unknown"'
+    : JSON.stringify(value, null, 2);
+  panel.append(node("h2", title), node("pre", content, value === null ? "failure" : "json"));
+  return panel;
+}
+
+function overview(page, example) {
+  page.append(source(example));
+  const pair = node("div", "", "pair");
+  const inputTitle = example.event.endsWith(".jsonl") ? "Вход · вторая запись JSONL" : "Вход";
+  pair.append(jsonPanel(inputTitle, example.incoming), jsonPanel("Выход Vector", example.outgoing));
+  page.append(pair);
+}
+
+function action(command, output, explanation) {
+  const row = node("div", "", "action");
+  const consoleText = node("pre");
+  consoleText.append(node("span", "vrl-debug> " + command, "command"));
+  consoleText.append("\n" + output);
+  row.append(consoleText, node("p", explanation));
+  return row;
+}
+
+function startup(example) {
+  const terminal = node("pre", "", "shell");
+  const startupText = example.startup.replace(/^n\/next\s[\s\S]*?^q\/quit +Exit\n/m, "");
+  terminal.append(node("span", "$ " + launch(example), "command"), "\n" + startupText);
+  return terminal;
+}
+
+function walkthrough(page, example, groups, index) {
+  if (index === 0) {
+    page.append(node("h2", "Запустите из корня проекта"), startup(example));
+  }
+  const [goal, actions] = groups[index];
+  page.append(node("h2", goal));
+  let offset = groups.slice(0, index).reduce((sum, group) => sum + group[1].length, 0);
+  for (const [command, , explanation] of actions) {
+    page.append(action(command, example.outputs[offset], explanation));
+    offset += 1;
+  }
+}
+
+function conclusion(page, example, result) {
+  page.append(node("h2", "Результат проверки"), node("p", result));
+  if (example.fixed) {
+    page.append(source(example.fixed), node("h2", "Повторный запуск с тем же событием"),
+      startup(example.fixed),
+      action("c", example.fixed.outputs[0], "Выполняем исправленный код до конца."),
+      jsonPanel("Выход после исправления", example.fixed.outgoing));
+  } else {
+    page.append(jsonPanel("Выход для исходного события", example.outgoing));
+  }
+}
+
+function show(index, position) {
+  task = index;
+  stage = position;
+  const [key, title, problem, groups, result] = lessons[task];
+  const example = recordings[key];
+  const labels = ["Вход, код и выход", ...groups.map(group => group[0]), "Итог"];
+  const last = stage === labels.length - 1;
+  byId("count").textContent = `Пример ${task + 1} из ${lessons.length}`;
+  byId("title").textContent = title;
+  byId("problem").hidden = !problem;
+  byId("problem").textContent = problem;
+  byId("tasks").replaceChildren(...lessons.map((lesson, i) =>
+    link(lesson[1], i === task, () => show(i, 0))));
+  byId("route").replaceChildren(...labels.map((label, i) =>
+    link(label, i === stage, () => show(task, i))));
+  const page = byId("page");
+  page.replaceChildren();
+  if (stage === 0) overview(page, example);
+  else if (last) conclusion(page, example, result);
+  else walkthrough(page, example, groups, stage - 1);
+
+  const back = byId("back");
+  back.disabled = task === 0 && stage === 0;
+  back.onclick = () => stage ? show(task, stage - 1) : show(task - 1, lessons[task - 1][3].length + 1);
+  const forward = byId("forward");
+  if (last) {
+    const nextTask = (task + 1) % lessons.length;
+    forward.textContent = nextTask ? "Следующий пример →" : "К первому примеру ↺";
+    forward.onclick = () => show(nextTask, 0);
+  } else {
+    forward.textContent = labels[stage + 1] + " →";
+    forward.onclick = () => show(task, stage + 1);
+  }
+  window.scrollTo(0, 0);
+}
+
+document.addEventListener("keydown", event => {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (event.key === "ArrowRight") byId("forward").click();
+  if (event.key === "ArrowLeft") byId("back").click();
+});
+byId("full").hidden = !document.fullscreenEnabled;
+byId("full").onclick = async () => {
+  if (document.fullscreenElement) await document.exitFullscreen();
+  else await document.documentElement.requestFullscreen();
+};
+document.addEventListener("fullscreenchange", () => {
+  byId("full").textContent = document.fullscreenElement ? "Выйти из полного экрана" : "Во весь экран";
+});
+show(0, 0);
+</script>
+</body>
+</html>
