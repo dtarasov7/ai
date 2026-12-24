@@ -1,0 +1,10 @@
+xxx
+python3 - <<'PY'
+import coding_agent as ca
+
+b = ca.VLLMBackend(ca.BACKENDS["vllm"])
+print("Config:", ca.CONFIG_PATH)
+print("URL:", b.http.url)
+print("API key present:", bool(b.http.api_key))
+print(b.http.request(b.prefix + "/models", timeout=5))
+PY
